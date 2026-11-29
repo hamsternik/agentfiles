@@ -85,9 +85,9 @@ live sessions "report here only", and retires the old session (`watchdog.py reti
 ## 8. Starting a work session
 
 - Start a work session when a task needs its own context, chat history and back-and-forth. One-shot, fully scoped work stays a
-  sub-agent. From the watchdog: `watchdog.py start --title "<title>" --model <m> --prompt-file <prompt> --frontend rex` (Rex), or
-  `--frontend desktop` and then `start_session` with the printed arguments (Desktop). From a plain terminal the default front-end
-  runs the session in that terminal.
+  sub-agent. From the watchdog: `watchdog.py start --title "<title>" --model <m> --first-prompt "<one line>" --frontend rex`
+  (Rex), with `--prompt-file <prompt>` in its place for a long task, or `--frontend desktop` and then `start_session` with the
+  printed arguments (Desktop). From a plain terminal the default front-end runs the session in that terminal.
 - Every start line names the model: Sonnet or Opus for a session, Haiku for reader agents. **No Fable by default.** Fable only on
   the owner's word for that job; write his word in the start line.
 - The start prompt names: the model, the task, the prompt file if one exists (`.claude/docs/prompts/…`), the session title, and

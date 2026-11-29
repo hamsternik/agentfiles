@@ -18,7 +18,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 |---|---|
 | `python3 $W init [--local]` | the project part and the queue from the templates; never overwrites. `--local`: hide both in the git exclude file (a repo the owner does not own) |
 | `python3 $W public` | `public`, `private` or `unknown`: in a public repo the project part holds session titles and ids only |
-| `python3 $W start --model M [--machine NAME] [--title T] [--prompt-file F] [FRONT-END]` | a new watchdog (or, with `--title`, a work session). Refused while the title runs; Fable only with `--owner-said-fable` on the owner's word |
+| `python3 $W start --model M [--machine NAME] [--title T] [--first-prompt TEXT \| --prompt-file F] [FRONT-END]` | a new watchdog (or, with `--title`, a work session: it gets only your prompt, or starts empty). Refused while the title runs; Fable only with `--owner-said-fable` on the owner's word |
 | `python3 $W status [--title T]` | the sessions of a title (or of every watchdog title): id, pid, name, context %, last activity |
 | `python3 $W handoff --title T --handoff-file F --session ID [FRONT-END]` | the successor of a live session, same model (skill `handoff-session-context`) |
 | `python3 $W ready --session ID` | a successor marks itself ready |

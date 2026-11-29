@@ -126,7 +126,7 @@ class TestRefuse(Watchdog):
     def test_the_message_names_the_file_and_the_routes(self):
         r = self.guard(self.payload(self.proj / "docs/local/report-20261127.md", "Write"))
         self.assertRefused(r)
-        for part in ("report-20261127.md", "sub-agent", "watchdog.py start --title"):
+        for part in ("report-20261127.md", "sub-agent", "watchdog.py start --title", '--first-prompt "<task>"'):
             self.assertIn(part, r.stderr)
 
     def test_a_relative_path_counts_from_the_cwd(self):

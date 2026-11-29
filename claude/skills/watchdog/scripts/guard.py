@@ -23,7 +23,7 @@ HOOK_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$
 PROMPT_DIRS = (".claude/docs/prompts", "docs/prompts")  # where a project part lives
 
 REFUSAL = """watchdog guard: {path} is not a file of the watchdog. A watchdog does no file work inline (rules.md, rule 1).
-route it: sub-agent or `watchdog.py start --title "<title>" --model <m> --prompt-file <file> --frontend rex`
+route it: sub-agent or `watchdog.py start --title "<title>" --model <m> --first-prompt "<task>" --frontend rex`
 A watchdog writes only: the project memory, <project>-watchdog*.md, the queue, *handoff* files, *-prompt-*.md."""
 
 

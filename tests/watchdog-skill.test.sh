@@ -94,6 +94,17 @@ for anchor in \
   check "rules.md rule 1: $anchor"              rule1 "$anchor"
 done
 
+# A one-line task needs no prompt file (gap G2, option A).
+rule8() {
+  sed -n '/^## 8\./,/^## 9\./p' "$skill/rules.md" | tr '\n' ' ' | tr -s ' ' | grep -qF -- "$1"
+}
+# shellcheck disable=SC2016  # literal text in SKILL.md, not expanded
+start_row() { grep -F -- '| `python3 $W start' "$skill/SKILL.md" | grep -qF -- "$1"; }
+check "rules.md rule 8: --first-prompt"         rule8 '--first-prompt "<one line>"'
+check "rules.md rule 8: --prompt-file, long"    rule8 "for a long task"
+check "SKILL.md start row: --first-prompt"      start_row "--first-prompt"
+check "SKILL.md start row: --prompt-file"       start_row "--prompt-file"
+
 check "no session id in the skill"              lacks "$skill" '(local_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
 check "no home path in the skill"               lacks "$skill" '/Users/'
 check "no old 500 k limit"                      lacks "$skill" '500 k'

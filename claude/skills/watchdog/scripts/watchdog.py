@@ -43,7 +43,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
   start    --model M [--machine NAME] [--title T] [--first-prompt TEXT | --prompt-file F] [--effort E]
            [--owner-said-fable] [FRONT-END]
            a new watchdog: T = "<project> (watchdog)", or "(watchdog-<machine>)" when the project part lists 2+
-           machines; the session name is "T #<short id>"; first prompt: run the project part; refused while T runs
+           machines; the session name is "T #<short id>"; first prompt: run the project part; refused while T runs.
+           a work session (a title without "watchdog"): only your prompt; with none it starts empty (not desktop)
   handoff  --title T --handoff-file F [--session ID] [--prompt-file F] [--effort E] [--owner-said-fable] [FRONT-END]
            the successor of the live session of T (same model) and the old session's pid
   ready    --session ID
@@ -346,14 +347,21 @@ def _tail(session):
             f"then set your wake-ups and crons again.")
 
 
-def new_plan(title, model, first_prompt="", effort=None, session=None):
+def is_watchdog(title):
+    """True for a watchdog title; retire takes only these."""
+    return "watchdog" in title
+
+
+def new_plan(title, model, first_prompt="", effort=None, session=None, successor=False):
     session = session or str(uuid.uuid4())
     name = name_for(title, session)
     argv = ["claude", "--session-id", session, "--model", model, "-n", name, "--remote-control", name]
     if effort:
         argv += ["--effort", effort]
-    prompt = (first_prompt.strip() + _tail(session)).strip()
-    return {"session": session, "short": session[:8], "name": name, "argv": argv + [prompt],
+    # `ready` is for a session that may retire another one: a watchdog, or the successor of a hand-off
+    tail = _tail(session) if successor or is_watchdog(title) else ""
+    prompt = (first_prompt.strip() + tail).strip()
+    return {"session": session, "short": session[:8], "name": name, "argv": argv + ([prompt] if prompt else []),
             "window_label": window_label_for(title, session)}
 
 
@@ -472,7 +480,7 @@ def cmd_start(a):
     a.title, err = start_title(a)
     if err:
         return _err(err, 64)
-    if not (a.prompt_file or a.first_prompt):
+    if not (a.prompt_file or a.first_prompt) and is_watchdog(a.title):
         part = project.part_path(a.project_dir)
         if part.exists():
             a.first_prompt = f"Run {part.relative_to(a.project_dir)}."
@@ -481,6 +489,8 @@ def cmd_start(a):
         return _err(f"a session of {a.title!r} still runs: {live[0].get('name')} (pid {live[0]['pid']})", 2)
     if _fable_refused(a.model, a.owner_said_fable):
         return _err("Fable only on the owner's word: add --owner-said-fable when he said so", 4)
+    if a.frontend == "desktop" and not (_first_prompt(a).strip() or is_watchdog(a.title)):
+        return _err("--frontend desktop needs a prompt: give --first-prompt or --prompt-file", 64)
     plan = new_plan(a.title, a.model, _first_prompt(a), a.effort)
     plan["project_dir"] = a.project_dir
     _out(a, plan, " ".join(shlex.quote(x) for x in plan["argv"]))
@@ -506,7 +516,7 @@ def cmd_handoff(a):
     session = str(uuid.uuid4())
     prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") +
               f". You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
-    plan = new_plan(a.title, model, prompt, a.effort, session)
+    plan = new_plan(a.title, model, prompt, a.effort, session, successor=True)
     plan["argv"][-1] += (f" Then retire the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} retire --session "
                          f"{old.get('sessionId')} --caller {session} --frontend {a.frontend} (dry run first, then "
                          f"add --yes).")

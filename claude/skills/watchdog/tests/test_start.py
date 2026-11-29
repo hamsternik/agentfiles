@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of `watchdog.py start` (the title from the project folder and the machines of the project part) and of the
-removed `new`. Use cases 1-4 and 10 of docs/local/PLAN-watchdog-skill.md."""
+removed `new`. Use cases 1-4 and 10 of docs/local/PLAN-watchdog-skill.md. The classes TestWorkSession and below: the
+work-session cases 1-7 of gap G2, option A (the owner chose it, 2026-11-27)."""
 import json
 import sys
 import unittest
@@ -8,6 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_frontends import FrontBase  # noqa: E402
+from test_watchdog import Base, OLD_ID, PROJECT  # noqa: E402
+
+WORK = "data load"
+BRIEF = "Fix the queue test. Report to proj (watchdog) only, one line per milestone."
 
 MACHINES = ("## Machines\n\n| Machine | Checkout | Reach | Notes |\n|---|---|---|---|\n"
             "| master | ~/x | ssh | |\n| slave | ~/x | ssh | |\n\n## Report\n")
@@ -143,6 +148,95 @@ class TestGitRootGuard(StartBase):
         r = self.cli("start", "--model", "claude-opus-5-5", "--json", cwd=self.proj, extra={"PWD": str(self.proj)})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(Path(json.loads(r.stdout)["project_dir"]).resolve(), self.proj.resolve())
+
+
+# G2 1, 2: a work session gets only its prompt; "watchdog" in a title marks a watchdog, as in retire
+class TestWorkSession(StartBase):
+    def prompt(self, *extra):
+        r = self.start("--title", WORK, *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["argv"][-1]
+
+    def test_only_the_first_prompt(self):
+        self.assertEqual(self.prompt("--first-prompt", BRIEF), BRIEF)
+
+    def test_only_the_prompt_file(self):
+        self.assertEqual(self.prompt("--prompt-file", "docs/x.md"), "Read docs/x.md first.")
+
+
+# G2 3, 6: a watchdog keeps the successor text (retire waits for its `ready`)
+class TestWatchdogKeepsTheText(StartBase):
+    def test_each_watchdog_title(self):
+        titles = ([], ["--title", "x (watchdog)"], ["--title", "x (watchdog-slave)"], ["--title", "x-watchdog"])
+        for title in titles:
+            with self.subTest(title=title):
+                r = self.start(*title, "--first-prompt", BRIEF)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                d = json.loads(r.stdout)
+                self.assertTrue(d["argv"][-1].startswith(BRIEF), d["argv"][-1])
+                self.assertIn(f"ready --session {d['session']}", d["argv"][-1])
+                self.assertIn("wake-ups", d["argv"][-1])
+
+    def test_a_named_watchdog_with_no_prompt_runs_the_project_part(self):
+        d = json.loads(self.start("--title", "x (watchdog)").stdout)
+        self.assertTrue(d["argv"][-1].startswith("Run .claude/docs/prompts/proj-watchdog.md."), d["argv"][-1])
+        self.assertIn("ready --session", d["argv"][-1])
+
+
+# G2 4: a hand-off keeps the text, also for a work session
+class TestWorkHandoff(Base):
+    def test_successor_of_a_work_session(self):
+        self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z", title=f"{WORK} #aaaaaaaa", model="claude-sonnet-5-5")
+        self.live(OLD_ID, f"{WORK} #aaaaaaaa")
+        r = self.cli("handoff", "--title", WORK, "--handoff-file", "h.md", "--project-dir", PROJECT, "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        new = json.loads(r.stdout)["new"]
+        for part in ("Read h.md first", f"ready --session {new['session']}", f"retire --session {OLD_ID}"):
+            self.assertIn(part, new["argv"][-1])
+
+
+# G2 5: Desktop gets the same short prompt
+class TestWorkDesktop(StartBase):
+    def desktop(self, *extra):
+        return self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--title", WORK,
+                        "--frontend", "desktop", *extra, claudecode="1")
+
+    def test_prompt_with_no_added_text(self):
+        r = self.desktop("--first-prompt", BRIEF)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["prompt"], BRIEF)
+
+    # G2 7: Desktop cannot start a session with no prompt
+    def test_no_prompt_is_refused(self):
+        r = self.desktop()
+        self.assertEqual((r.returncode, r.stdout), (64, ""), r.stderr)
+        self.assertIn("--first-prompt", r.stderr)
+        self.assertIn("--prompt-file", r.stderr)
+
+
+# G2 7: a work session with no prompt starts empty (never with the watchdog's project part)
+class TestWorkNoPrompt(StartBase):
+    def line(self, d, *more):
+        return ["claude", "--session-id", d["session"], "--model", "claude-opus-5-5", "-n", d["name"],
+                "--remote-control", d["name"], *more]
+
+    def test_no_prompt_argument(self):
+        for extra in ([], ["--first-prompt", "  "]):
+            with self.subTest(extra=extra):
+                r = self.start("--title", WORK, *extra)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                d = json.loads(r.stdout)
+                self.assertEqual(d["argv"], self.line(d))
+
+    def test_the_flags_stay(self):
+        d = json.loads(self.start("--title", WORK, "--effort", "high").stdout)
+        self.assertEqual(d["argv"], self.line(d, "--effort", "high"))
+
+    def test_the_terminal_runs_claude_with_no_prompt(self):
+        r = self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--title", WORK)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        argv = self.execs()[0]["argv"]
+        self.assertEqual(argv[-2], "--remote-control", argv)
 
 
 # 10. `new` is gone: usage with a hint
