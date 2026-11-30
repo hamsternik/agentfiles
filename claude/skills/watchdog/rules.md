@@ -32,11 +32,13 @@ investigation, artifacts): the routed session follows them.
   a one-line description (for example "D12 (load of the test data)"). The details (diffs, test lists, logs) stay in the session
   that owns the work.
 - In a message, write each D-id with its title; `queue ref` prints them (`watchdog.py queue ref D12 D13`).
-- The watchdog chat is an inbox. When a question or a task needs the owner's detailed attention (data examples, table dumps, design
-  back-and-forth about one change), the watchdog does not answer it at length: it forwards the question with the context so far to
-  the session that owns the work (or starts a new session when none exists), says "answer in your own window", and tells the
-  owner in one line where to continue. The target session answers there, with the commands it runs; it sends the watchdog one
-  line only for a decision that changes the queue.
+- The owner discusses all project work in the watchdog chat, so that he keeps the picture of what happens across the work
+  sessions. Never send him to a work session's window for a discussion. The watchdog passes his words to the session that owns the
+  work (or starts a new session when none exists), and brings back the session's questions, findings and device checks: the
+  question, the options, the recommendation, and for a device check what to do and what to look for.
+- A structured choice dialog (`AskUserQuestion`) stays in the work session's own window, so that dialogs do not pile up in the
+  watchdog chat. The session sends the watchdog one line "dialog open: <topic>"; the watchdog tells the owner in one line which
+  session waits and on what. He answers there and comes back to the watchdog. (Owner, 2026-11-30, D04 of shelf-app.)
 
 ## 3. Questions: no AskUserQuestion in the watchdog
 
@@ -91,7 +93,8 @@ live sessions "report here only", and retires the old session (`watchdog.py reti
 - Every start line names the model: Sonnet or Opus for a session, Haiku for reader agents. **No Fable by default.** Fable only on
   the owner's word for that job; write his word in the start line.
 - The start prompt names: the model, the task, the prompt file if one exists (`.claude/docs/prompts/…`), the session title, and
-  "report to <watchdog title> only, one line per milestone".
+  "report to <watchdog title> only, one line per milestone; questions, findings and device checks for the owner go to the
+  watchdog; a choice dialog (`AskUserQuestion`) stays in this window, with one line 'dialog open: <topic>' to the watchdog".
 - After the start, tell the owner one line: the session title and the reason.
 - With no front-end that this session can use (for example a session on the other machine): write the prompt file and the
   start line (`--dry-run` prints it); the owner opens the session.
