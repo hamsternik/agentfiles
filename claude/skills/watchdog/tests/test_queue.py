@@ -4,6 +4,7 @@ docs/local/PLAN-watchdog-skill.md; the row titles ("title N") are the use cases 
 docs/local/queue-titles-prompt-20261127.md. The clock is WATCHDOG_NOW; the Inbox CLI is a stub (WATCHDOG_AF)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "watchdog.py"
 sys.path.insert(0, str(HERE.parent / "scripts"))
+sys.path.insert(0, str(HERE.parents[3] / "tools" / "dqueue"))  # the dqueue tool first (plan step 3)
 import dqueue  # noqa: E402
 
 TEMPLATE = (HERE.parent / "templates" / "queue.md").read_text()
@@ -138,7 +140,7 @@ class TestList(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
         self.assertEqual(len(lines), 1, lines)
-        self.assertEqual(lines[0], "D62 (old open item)  open  since 2026-11-18")  # a date only: no hours
+        self.assertEqual(lines[0], "D62 (old open item)  open  8 d")  # dqueue age text (plan decision 5)
 
     def test_all(self):
         lines = self.cli("list", "--all").stdout.splitlines()
@@ -285,9 +287,9 @@ class TestListTitle(Base):
     def test_all_has_the_same_form(self):
         self.q.write_text(SHELF)
         self.assertEqual(self.cli("list", "--all").stdout.splitlines(), [
-            "D62 (old open item)  open  since 2026-11-18",
-            "D65 (decided long ago)  decided 2026-11-12: A  since 2026-11-10",
-            "D66 (decided lately)  decided 2026-11-25: A  since 2026-11-24",
+            "D62 (old open item)  open  8 d",
+            "D65 (decided long ago)  decided 2026-11-12: A  16 d",
+            "D66 (decided lately)  decided 2026-11-25: A  2 d",
         ])
 
     def test_json_has_the_title_and_the_full_item(self):
@@ -410,6 +412,36 @@ class TestHelp(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("add --title", r.stdout)
         self.assertIn("ref D<nn>", r.stdout)
+
+
+# dqueue plan case 37 (shelf-crawl docs/local/decision-queue-tool-plan-20261202.md, decision 6): a write through the
+# wrapper on a queue that is older than upstream is refused before the Inbox call
+class TestOutdatedQueue(Base):
+    def setUp(self):
+        super().setUp()
+        remote, other = self.root / "remote.git", self.root / "other"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True, capture_output=True)
+        for k, v in (("user.email", "t@example.invalid"), ("user.name", "t")):
+            subprocess.run(["git", "-C", str(other), "config", k, v], check=True)
+        oq = other / ".claude/docs/decisions/queue.md"
+        oq.parent.mkdir(parents=True)
+        oq.write_text(SHELF)
+        for cmd in (["add", "-A"], ["commit", "-q", "-m", "queue"], ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", "-C", str(other), *cmd], check=True, capture_output=True)
+        shutil.rmtree(self.proj)
+        subprocess.run(["git", "clone", "-q", str(remote), str(self.proj)], check=True, capture_output=True)
+        oq.write_text(SHELF.replace("| D62 | 2026-11-18 | old open item |", "| D62 | 2026-11-18 | changed upstream |"))
+        for cmd in (["commit", "-q", "-am", "queue change"], ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", "-C", str(other), *cmd], check=True, capture_output=True)
+
+    def test_add_on_an_outdated_queue_is_refused_before_the_inbox(self):
+        before = self.q.read_bytes()
+        r = self.add("--item", "Push it now?", "--default", "A")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("outdated", r.stderr)
+        self.assertEqual(self.q.read_bytes(), before)
+        self.assertEqual(self.af_calls(), [])
 
 
 if __name__ == "__main__":

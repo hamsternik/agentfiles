@@ -14,7 +14,6 @@ from pathlib import Path
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 DEFAULT_QUEUE = ".claude/docs/decisions/queue.md"
 QUEUE_LINE = re.compile(r"^Queue file: `([^`]+)`", re.M)
-D_ID = re.compile(r"(?:^|[^A-Za-z0-9])D(\d+)")
 
 
 class ProjectError(RuntimeError):
@@ -79,12 +78,6 @@ def machines(project_dir):
         m = re.search(r"\(([^()]+)\)\s*$", cells[0])  # "MM (master)" names the machine "master"
         out.append(m.group(1).strip() if m else cells[0])
     return out
-
-
-def next_id(text):
-    """The next D-id: the highest D number in any table row (id, ref or mention) + 1."""
-    nums = [int(n) for line in text.splitlines() if line.startswith("|") for n in D_ID.findall(line)]
-    return f"D{max(nums, default=0) + 1:02d}"
 
 
 def _render(src, dst, name):

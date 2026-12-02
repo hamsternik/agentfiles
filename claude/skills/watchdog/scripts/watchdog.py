@@ -29,6 +29,8 @@ sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "script
 import context  # noqa: E402
 import guard  # noqa: E402
 import project  # noqa: E402
+# the decision queue tool (agentfiles tools/dqueue): $DQUEUE_HOME, else next to this skill in the clone
+sys.path.insert(0, os.environ.get("DQUEUE_HOME") or str(_HERE.parents[3] / "tools" / "dqueue"))
 import dqueue  # noqa: E402
 
 LIVE_SECONDS = 120
@@ -720,6 +722,15 @@ def _write(path, q):
     path.write_text(q.text())
 
 
+def _fresh_refusal(path):
+    """The reason when the local queue file is outdated (another machine pushed newer rows); a warning on stderr
+    when the check could not run (dqueue.write_refusal, plan decision 6)."""
+    why, warning = dqueue.write_refusal(str(path))
+    if warning:
+        print(f"watchdog.py: queue: {warning}", file=sys.stderr)
+    return why
+
+
 def cmd_queue(a):
     proj = _git_project(a)
     path = project.queue_path(proj)
@@ -727,7 +738,7 @@ def cmd_queue(a):
         return _err(f"no queue file {path}: run `watchdog.py init`, or name it in the project part (Queue file:)", 1)
     text = path.read_text(errors="ignore")
     if a.qcmd == "next-id":
-        print(project.next_id(text))
+        print(dqueue.next_id(text))
         return 0
     now = _now()
     try:
@@ -736,7 +747,10 @@ def cmd_queue(a):
             why = dqueue.title_refusal(a.title)
             if why:
                 return _err(f"--title: {why}", 64)
-            rid = project.next_id(path.read_text(errors="ignore"))  # read again just before the write
+            why = _fresh_refusal(path)
+            if why:
+                return _err(why, 2)
+            rid = dqueue.next_id(path.read_text(errors="ignore"))  # read again just before the write
             item = dqueue.item_with_title(a.title, a.item)
             iid = _inbox(["add", "--type", "decision", "--title", f"{a.title.strip()} — {a.item}", "--ref", rid,
                           "--project", proj.name, "--default", a.default])
@@ -765,6 +779,10 @@ def cmd_queue(a):
         if a.qcmd == "ref":  # every id is found before the one line is printed
             print(", ".join([f"{i} ({dqueue.row_title(q.find(i))})" for i in a.ids]))
             return 0
+        if a.qcmd in ("decide", "default", "close"):
+            why = _fresh_refusal(path)
+            if why:
+                return _err(why, 2)
         if a.qcmd == "decide":
             row = q.row(a.id)
             if row.get("status") != "open":

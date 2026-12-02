@@ -5,7 +5,7 @@ default if no answer, owner, status). Closed table: the first table after "## Cl
 status). A cell may hold an escaped pipe (\\|). Only the row that a command changes is written again.
 The item cell starts with the short title of the row: "**<title>** — <details>". An older row has no such prefix:
 its title comes from the start of the item (row_title) and the row is not rewritten.
-Standard library only; no CLI (watchdog.py is the one entry point). Not named queue.py: that is a standard module.
+Standard library only, Python 3.9. Moved from the watchdog skill (scripts/dqueue.py) on 2026-12-02.
 """
 import datetime
 import re
@@ -15,6 +15,7 @@ DEFAULT_AFTER_HOURS = 2
 TITLE_MAX_WORDS = 8
 TITLE_MAX_CHARS = 60  # of a title that comes from the item of an older row
 INBOX_ID = re.compile(r"\s*· Inbox (I-\d{8}-[0-9a-f]{4})$")
+D_ID = re.compile(r"(?:^|[^A-Za-z0-9])D(\d+)")
 _SPLIT = re.compile(r"(?<!\\)\|")
 _DONE = re.compile(r"^(decided|default taken) (\d{4}-\d{2}-\d{2})")
 _PREFIX = re.compile(r"^\*\*(.+?)\*\* — ")
@@ -215,13 +216,25 @@ def age_hours(row, now):
 
 
 def age_text(row, now):
-    """"<n> h" for a row with a time; "since <date>" for a date only; "?" for none."""
-    opened = row.get("opened", "")
-    if parse_time(opened) is None:
+    """"<n> h" under 24 h, "<n> d" from 24 h (rounded down), "?" for no date. A date only counts from the start of
+    its day here (the 2 h default counts from its end: age_hours)."""
+    t = parse_time(row.get("opened", ""))
+    if t is None:
         return "?"
-    if not has_time(opened):
-        return f"since {opened[:10]}"
-    return f"{age_hours(row, now):.0f} h"
+    hours = int((now - t).total_seconds() // 3600)
+    return f"{hours} h" if hours < 24 else f"{hours // 24} d"
+
+
+def oldest_first(rows):
+    """The rows by their opened time, the earliest first; a row with no date last (stable)."""
+    far = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+    return sorted(rows, key=lambda r: parse_time(r.get("opened", "")) or far)
+
+
+def next_id(text):
+    """The next D-id: the highest D number in any table row (id, ref or mention) + 1."""
+    nums = [int(n) for line in text.splitlines() if line.startswith("|") for n in D_ID.findall(line)]
+    return f"D{max(nums, default=0) + 1:02d}"
 
 
 def default_refusal(row, now, hours=DEFAULT_AFTER_HOURS):

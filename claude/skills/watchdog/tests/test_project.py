@@ -11,6 +11,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "watchdog.py"
 sys.path.insert(0, str(HERE.parent / "scripts"))
+sys.path.insert(0, str(HERE.parents[3] / "tools" / "dqueue"))
+import dqueue  # noqa: E402
 import project  # noqa: E402
 
 QUEUE = """| id | opened | item | rows / scope | default if no answer | owner | status |
@@ -151,7 +153,7 @@ class TestNextId(Base):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "D01"), r.stderr)
 
     def test_highest_d_in_any_table_row_plus_one(self):
-        self.assertEqual(project.next_id(QUEUE), "D44")
+        self.assertEqual(dqueue.next_id(QUEUE), "D44")  # moved to the dqueue tool
 
     def test_missing_queue_file_fails(self):
         r = self.cli("queue", "next-id")
