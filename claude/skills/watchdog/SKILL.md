@@ -88,6 +88,8 @@ Rules 3 and 4 of `rules.md`. The path comes from the project part (``Queue file:
 - `python3 $W queue decide D<nn> "<answer>"`: the owner's answer into the row and the Inbox item.
 - `python3 $W queue default D<nn>`: at the wake-up; it refuses when the row may not take its default.
 - `python3 $W queue close`: the rows done more than 7 days ago go to "Closed".
+- The file logic is the dqueue tool (agentfiles `tools/dqueue/README.md`). Before each write (add, decide, default, close)
+  it checks the upstream copy: a local file that another machine made outdated is not written (exit 2); pull first.
 
 ## E. What's up
 
