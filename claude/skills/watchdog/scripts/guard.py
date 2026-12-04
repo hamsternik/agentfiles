@@ -9,7 +9,6 @@ import datetime
 import fnmatch
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import context
@@ -27,17 +26,7 @@ route it: sub-agent or `watchdog.py start --title "<title>" --model <m> --first-
 A watchdog writes only: the project memory, <project>-watchdog*.md, the queue, *handoff* files, *-prompt-*.md."""
 
 
-def _roots(start):
-    """(the git root of start, the root of the main repo): they differ in a worktree. No git: start itself."""
-    try:
-        root = project.git_root(start).resolve()
-    except project.ProjectError:
-        root = Path(start).resolve()
-        return root, root
-    r = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True,
-                       capture_output=True)
-    common = Path(r.stdout.strip()) if r.returncode == 0 else None
-    return root, common.parent.resolve() if common and common.name == ".git" else root
+_roots = project.roots
 
 
 def allowed(path, root, memory):

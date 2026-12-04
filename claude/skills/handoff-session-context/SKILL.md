@@ -39,7 +39,8 @@ from 50 % it asks after every turn. After step 4 below it stays silent for this 
 3. **Start the successor** on this machine with the same model. The successor's name is `<fixed title> #<its short
    id>`; the fixed title is the session title without a ` #xxxxxxxx` suffix.
    - `python3 $W handoff --title "<fixed title>" --handoff-file <file> --session ${CLAUDE_SESSION_ID} [--prompt-file <prompt>] --frontend rex`
-     starts it in a Rex window. In the Desktop app use `--frontend desktop` and call `start_session` with the printed
+     starts it in a Rex window, in the Rex session of the main repo: in a git worktree that is the main repo's
+     session, not one named after the worktree folder (`--rex S` overrides it). In the Desktop app use `--frontend desktop` and call `start_session` with the printed
      arguments (skill `watchdog`, section A step 5). With no front-end, `--dry-run` prints the `claude` line: give it to
      the owner. (The terminal default runs `claude` in a plain terminal only; it refuses inside a session.)
      It refuses Fable without the owner's word (add `--owner-said-fable` only when he said so for this job).

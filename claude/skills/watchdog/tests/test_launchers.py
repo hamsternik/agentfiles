@@ -232,6 +232,34 @@ class TestRexLauncher(unittest.TestCase):
         self.assertEqual([c[:2] for c in fake.calls], [["window", "new"]])
         self.assertEqual(fake.calls[0][2:4], ["-s", "S"])
 
+    def test_worktree_targets_the_main_repo_session(self):  # bug 2026-12-03 (shelf-app): not the worktree folder
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, wt = Path(tmp) / "proj", Path(tmp) / "proj-pr1"
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+            subprocess.run([*git, "worktree", "add", "-q", str(wt), "-b", "pr1"], check=True, capture_output=True)
+            for project_dir, name in ((str(wt), "worktree"), (str(repo), "plain repo")):
+                fake = FakeRex(sessions=("proj", "proj-pr1"))
+                self.rex(fake).start(plan(project_dir=project_dir))
+                news = [c for c in fake.calls if c[:2] == ["window", "new"]]
+                self.assertEqual([c[2:4] for c in news], [["-s", "proj"]], name)
+                self.assertEqual(news[0][news[0].index("-c") + 1], project_dir, name)  # the cwd stays the worktree
+            fake = FakeRex(sessions=("proj",))
+            self.rex(fake, session="S").start(plan(project_dir=str(wt)))
+            self.assertEqual(fake.calls, [["window", "new", "-s", "S", *fake.calls[0][4:]]])  # --rex still wins
+
+    def test_no_git_targets_the_folder_name(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "loose"
+            d.mkdir()
+            fake = FakeRex(sessions=("loose",))
+            self.rex(fake).start(plan(project_dir=str(d)))
+            self.assertEqual(fake.calls[-1][2:4], ["-s", "loose"])
+
     def test_start_exact_argv(self):  # 21
         fake = FakeRex()
         p = plan()

@@ -32,6 +32,18 @@ def git_root(path):
     return Path(r.stdout.strip())
 
 
+def roots(start):
+    """(the git root of start, the root of the main repo): they differ in a worktree. No git: start itself."""
+    try:
+        root = git_root(start).resolve()
+    except ProjectError:
+        root = Path(start).resolve()
+        return root, root
+    r = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = Path(r.stdout.strip()) if r.returncode == 0 else None
+    return root, common.parent.resolve() if common and common.name == ".git" else root
+
+
 def name_of(project_dir):
     return Path(project_dir).name
 

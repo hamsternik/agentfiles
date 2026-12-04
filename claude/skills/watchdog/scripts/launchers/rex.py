@@ -1,13 +1,16 @@
 """The Rex front-end (replaces rex-watchdog.sh). Each Rex call is printed on stderr ("+ rex ...") before it runs.
 
-Rex session: the session labelled with the project folder name, made by `rex session new` when it is missing (one call
-that also starts the watchdog in its first window). `session=` overrides it. REX_SESSION never chooses it.
+Rex session: the session labelled with the folder name of the main repo, made by `rex session new` when it is missing
+(one call that also starts the watchdog in its first window). In a git worktree it is the main repo's session, not
+one named after the worktree folder; no git: the project folder name. The window cwd stays the project folder.
+`session=` overrides it. REX_SESSION never chooses it.
 """
 import json
-import os
 import shlex
 import subprocess
 import sys
+
+import project
 
 from . import CAPS, Pane, Started
 
@@ -49,7 +52,7 @@ class Rex:
         return Started(where=session, window_label=label)
 
     def _target_session(self, plan):
-        return self.session or os.path.basename(plan["project_dir"].rstrip("/"))
+        return self.session or project.name_of(project.roots(plan["project_dir"])[1])
 
     def find_ended(self, plan, match):
         session = self._target_session(plan)
