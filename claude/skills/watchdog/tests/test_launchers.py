@@ -170,11 +170,12 @@ class TestOldWindowLabel(unittest.TestCase):
 class FakeRex:
     """Answers the rex calls that the launcher makes; records each argv."""
 
-    def __init__(self, sessions=("proj",), windows=None, pids=None, caller=None):
+    def __init__(self, sessions=("proj",), windows=None, pids=None, caller=None, foreground=None):
         self.calls = []
         self.sessions = list(sessions)
         self.windows = windows or {}  # session label -> [(window id, label, [block ids])]
         self.pids = pids or {}  # block id -> child pid
+        self.foreground = foreground or {}  # block id -> foreground pid (Rex: the process that has the terminal)
         self.caller = caller or self.sessions[0]  # the Rex session of the pane that runs watchdog.py
 
     def _owned(self, args):
@@ -199,7 +200,13 @@ class FakeRex:
             b = self._owned(args)
             if args[0] != "block":
                 return ""
-            return json.dumps({"child": {"pid": self.pids[b]}} if b in self.pids else {"last_exit": {"exit_code": 0}})
+            if b not in self.pids:
+                return json.dumps({"last_exit": {"exit_code": 0}})
+            proc = {"last_exit": None, "child": {"pid": self.pids[b]}}
+            if b in self.foreground:
+                fg = self.foreground[b]
+                proc["foreground"] = None if fg is None else {"pid": fg}
+            return json.dumps(proc)
         return "{}"
 
 
@@ -275,6 +282,23 @@ class TestRexLauncher(unittest.TestCase):
         pane = self.rex(fake).find_pane(4242)
         self.assertEqual((pane.session, pane.window, pane.block), ("proj", "window:2", "block:3"))
         self.assertIsNone(self.rex(fake).find_pane(999))
+
+    def test_find_pane_by_foreground_pid(self):  # rev 31 check 2026-12-06: claude typed into a shell pane
+        # Rex started login (child); login -> fish -> claude, and claude has the terminal (foreground only)
+        fake = FakeRex(windows={"proj": [("window:1", "Window d72d4e18", ["block:1"]), ("window:2", LABEL, ["block:2"])]},
+                       pids={"block:1": 58101, "block:2": 4242}, foreground={"block:1": 7277, "block:2": 4242})
+        r = self.rex(fake)
+        pane = r.find_pane(7277)
+        self.assertIsNotNone(pane, "a claude that is only the foreground process is not found")
+        self.assertEqual((pane.session, pane.window, pane.block), ("proj", "window:1", "block:1"))
+        self.assertEqual(r.find_pane(4242).block, "block:2")  # a started claude: child = foreground, as before
+        self.assertIsNone(r.find_pane(999))
+
+    def test_find_pane_null_foreground(self):  # a null or missing foreground is no match, not a crash
+        fake = FakeRex(windows={"proj": [("window:1", "a", ["block:1"])]}, pids={"block:1": 11},
+                       foreground={"block:1": None})
+        self.assertIsNone(self.rex(fake).find_pane(999))
+        self.assertEqual(self.rex(fake).find_pane(11).block, "block:1")
 
     def test_find_ended(self):  # R1, R2
         fake = FakeRex(sessions=("other", "proj"),

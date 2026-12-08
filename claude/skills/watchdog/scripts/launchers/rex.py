@@ -77,6 +77,12 @@ class Rex:
         except (TypeError, ValueError, RexError):
             return False  # unknown: never rename it
 
+    @staticmethod
+    def _pids(proc):
+        """The pids of a block that can be claude: `child` (Rex started it) and `foreground` (it has the terminal;
+        claude typed into a shell pane, where the child is login)."""
+        return {(proc.get(k) or {}).get("pid") for k in ("child", "foreground")} - {None}
+
     def find_pane(self, pid):
         for session in ([self.session] if self.session else self._session_labels()):
             windows = json.loads(self.run(["window", "ls", "-s", session, "--json"]) or "{}").get("windows", [])
@@ -84,10 +90,10 @@ class Rex:
                 for layer in w.get("layers", []):
                     for b in layer.get("blocks", []):
                         try:
-                            child = self._process(session, b["block_id"])["child"]
-                        except (KeyError, TypeError, ValueError, RexError):
+                            pids = self._pids(self._process(session, b["block_id"]))
+                        except (AttributeError, KeyError, TypeError, ValueError, RexError):
                             continue
-                        if child.get("pid") == pid:
+                        if pid in pids:
                             return Pane(session=session, window=w["window_id"], label=w.get("label", ""),
                                         block=b["block_id"])
         return None
