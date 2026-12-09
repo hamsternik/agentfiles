@@ -172,15 +172,19 @@ class FakeRex:
 
     def __init__(self, sessions=("proj",), windows=None, pids=None, caller=None, foreground=None):
         self.calls = []
-        self.sessions = list(sessions)
+        self.sessions = list(sessions)  # labels; the id of label x is session:x
         self.windows = windows or {}  # session label -> [(window id, label, [block ids])]
         self.pids = pids or {}  # block id -> child pid
         self.foreground = foreground or {}  # block id -> foreground pid (Rex: the process that has the terminal)
         self.caller = caller or self.sessions[0]  # the Rex session of the pane that runs watchdog.py
 
+    @staticmethod
+    def _label(target):
+        return target.removeprefix("session:")
+
     def _owned(self, args):
         """Like rex: a block call with no -s finds only a block of the caller's session ("block target not found")."""
-        s = args[args.index("-s") + 1] if "-s" in args else self.caller
+        s = self._label(args[args.index("-s") + 1]) if "-s" in args else self.caller
         b = args[args.index("-b") + 1]
         if not any(b in blocks for _, _, blocks in self.windows.get(s, [])):
             from launchers.rex import RexError
@@ -191,8 +195,10 @@ class FakeRex:
         self.calls.append(list(args))
         if args[:2] == ["session", "ls"]:
             return json.dumps({"sessions": [{"session_id": f"session:{s}", "label": s} for s in self.sessions]})
+        if args[:2] == ["session", "new"]:
+            self.sessions.append(args[2])
         if args[:2] == ["window", "ls"]:
-            s = args[args.index("-s") + 1]
+            s = self._label(args[args.index("-s") + 1])
             return json.dumps({"windows": [{"window_id": wid, "label": label,
                                             "layers": [{"blocks": [{"block_id": b} for b in blocks]}]}
                                            for wid, label, blocks in self.windows.get(s, [])]})
@@ -211,6 +217,16 @@ class FakeRex:
 
 
 class TestRexLauncher(unittest.TestCase):
+    def setUp(self):  # never the real cache dir, never the Rex pane that runs the tests
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"HANDOFF_CACHE_DIR": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("REX_BLOCK", None)
+
     def rex(self, fake, session=None):
         return launchers().get("rex", session=session, run=fake)
 
@@ -223,7 +239,7 @@ class TestRexLauncher(unittest.TestCase):
             os.environ.pop("REX_SESSION")
         news = [c for c in fake.calls if c[:2] == ["window", "new"]]
         self.assertEqual(len(news), 1)
-        self.assertEqual(news[0][2:4], ["-s", "proj"])
+        self.assertEqual(news[0][2:4], ["-s", "session:proj"])
 
     def test_missing_project_session_one_session_new(self):  # 9
         fake = FakeRex(sessions=("other",))
@@ -233,11 +249,11 @@ class TestRexLauncher(unittest.TestCase):
         self.assertEqual(made, [["session", "new", "proj", "--window", LABEL, "-c", PROJECT, "--keep-open", "--",
                                  *p["argv"]]])
 
-    def test_rex_override_no_lookup(self):  # 10
-        fake = FakeRex(sessions=("proj",))
+    def test_rex_override_wins(self):  # 10
+        fake = FakeRex(sessions=("proj", "S"))
         self.rex(fake, session="S").start(plan())
-        self.assertEqual([c[:2] for c in fake.calls], [["window", "new"]])
-        self.assertEqual(fake.calls[0][2:4], ["-s", "S"])
+        self.assertEqual([c[:2] for c in fake.calls], [["session", "ls"], ["window", "new"]])
+        self.assertEqual(fake.calls[-1][2:4], ["-s", "session:S"])
 
     def test_worktree_targets_the_main_repo_session(self):  # bug 2026-12-03 (shelf-app): not the worktree folder
         import subprocess
@@ -252,11 +268,11 @@ class TestRexLauncher(unittest.TestCase):
                 fake = FakeRex(sessions=("proj", "proj-pr1"))
                 self.rex(fake).start(plan(project_dir=project_dir))
                 news = [c for c in fake.calls if c[:2] == ["window", "new"]]
-                self.assertEqual([c[2:4] for c in news], [["-s", "proj"]], name)
+                self.assertEqual([c[2:4] for c in news], [["-s", "session:proj"]], name)
                 self.assertEqual(news[0][news[0].index("-c") + 1], project_dir, name)  # the cwd stays the worktree
             fake = FakeRex(sessions=("proj",))
             self.rex(fake, session="S").start(plan(project_dir=str(wt)))
-            self.assertEqual(fake.calls, [["window", "new", "-s", "S", *fake.calls[0][4:]]])  # --rex still wins
+            self.assertEqual(fake.calls[-1][2:4], ["-s", "S"])  # --rex still wins
 
     def test_no_git_targets_the_folder_name(self):
         import tempfile
@@ -265,13 +281,13 @@ class TestRexLauncher(unittest.TestCase):
             d.mkdir()
             fake = FakeRex(sessions=("loose",))
             self.rex(fake).start(plan(project_dir=str(d)))
-            self.assertEqual(fake.calls[-1][2:4], ["-s", "loose"])
+            self.assertEqual(fake.calls[-1][2:4], ["-s", "session:loose"])
 
     def test_start_exact_argv(self):  # 21
         fake = FakeRex()
         p = plan()
         started = self.rex(fake).start(p)
-        self.assertEqual(fake.calls[-1], ["window", "new", "-s", "proj", LABEL, "-c", PROJECT, "--keep-open", "--",
+        self.assertEqual(fake.calls[-1], ["window", "new", "-s", "session:proj", LABEL, "-c", PROJECT, "--keep-open", "--",
                                           *p["argv"]])
         self.assertEqual(fake.calls[-1][-1], "the prompt")
         self.assertEqual(started.window_label, LABEL)
@@ -280,7 +296,7 @@ class TestRexLauncher(unittest.TestCase):
         fake = FakeRex(windows={"proj": [("window:1", "a", ["block:1"]), ("window:2", LABEL, ["block:2", "block:3"])]},
                        pids={"block:1": 11, "block:3": 4242})
         pane = self.rex(fake).find_pane(4242)
-        self.assertEqual((pane.session, pane.window, pane.block), ("proj", "window:2", "block:3"))
+        self.assertEqual((pane.session, pane.window, pane.block), ("session:proj", "window:2", "block:3"))
         self.assertIsNone(self.rex(fake).find_pane(999))
 
     def test_find_pane_by_foreground_pid(self):  # rev 31 check 2026-12-06: claude typed into a shell pane
@@ -290,7 +306,7 @@ class TestRexLauncher(unittest.TestCase):
         r = self.rex(fake)
         pane = r.find_pane(7277)
         self.assertIsNotNone(pane, "a claude that is only the foreground process is not found")
-        self.assertEqual((pane.session, pane.window, pane.block), ("proj", "window:1", "block:1"))
+        self.assertEqual((pane.session, pane.window, pane.block), ("session:proj", "window:1", "block:1"))
         self.assertEqual(r.find_pane(4242).block, "block:2")  # a started claude: child = foreground, as before
         self.assertIsNone(r.find_pane(999))
 
@@ -311,9 +327,9 @@ class TestRexLauncher(unittest.TestCase):
         match = lambda label: label in (LABEL, "watchdog-master-aaaaaaaa")  # noqa: E731
         panes = self.rex(fake).find_ended(plan(), match)
         self.assertEqual([(p.session, p.window, p.label) for p in panes],
-                         [("proj", "window:1", LABEL), ("proj", "window:2", "watchdog-master-aaaaaaaa")])
-        self.assertNotIn(["window", "ls", "-s", "other", "--json"], fake.calls)
-        fake2 = FakeRex(windows={"S": [("window:7", LABEL, ["block:7"])]})
+                         [("session:proj", "window:1", LABEL), ("session:proj", "window:2", "watchdog-master-aaaaaaaa")])
+        self.assertNotIn(["window", "ls", "-s", "session:other", "--json"], fake.calls)
+        fake2 = FakeRex(sessions=("S",), windows={"S": [("window:7", LABEL, ["block:7"])]})
         self.assertEqual([p.window for p in self.rex(fake2, session="S").find_ended(plan(), match)], ["window:7"])
 
     def test_pane_in_a_second_rex_session(self):  # bug 2026-11-27 (SM): block calls need -s of their window's session
@@ -323,10 +339,10 @@ class TestRexLauncher(unittest.TestCase):
                        pids={"block:1": 11, "block:2": 4242})
         r = self.rex(fake)
         pane = r.find_pane(4242)
-        self.assertEqual((pane.session, pane.window, pane.block), ("proj", "window:2", "block:2"))
+        self.assertEqual((pane.session, pane.window, pane.block), ("session:proj", "window:2", "block:2"))
         r.send_line(pane, "/exit")
-        self.assertEqual(fake.calls[-2:], [["send", "-s", "proj", "-b", "block:2", "/exit"],
-                                           ["send-key", "-s", "proj", "-b", "block:2", "enter"]])
+        self.assertEqual(fake.calls[-2:], [["send", "-s", "session:proj", "-b", "block:2", "/exit"],
+                                           ["send-key", "-s", "session:proj", "-b", "block:2", "enter"]])
 
     def test_find_ended_in_a_second_rex_session(self):  # the same bug in find_ended
         fake = FakeRex(sessions=("other", "proj"), caller="other",
@@ -338,7 +354,7 @@ class TestRexLauncher(unittest.TestCase):
         fake = FakeRex(windows={"proj": [("window:2", LABEL, ["block:2"])]}, pids={"block:2": 77})
         r = self.rex(fake)
         r.capture(r.find_pane(77))
-        self.assertEqual(fake.calls[-1], ["capture", "-s", "proj", "-b", "block:2", "--trim"])
+        self.assertEqual(fake.calls[-1], ["capture", "-s", "session:proj", "-b", "block:2", "--trim"])
         self.assertIn("capture", r.caps)
 
     def test_label_with_space_and_hash(self):  # 23
@@ -348,7 +364,7 @@ class TestRexLauncher(unittest.TestCase):
         pane = r.find_pane(77)
         self.assertEqual(pane.label, "watchdog-master #de18597a")
         r.rename_window(pane, "archived-" + pane.label)
-        self.assertEqual(fake.calls[-1], ["window", "rename", "-s", "proj", "window:2",
+        self.assertEqual(fake.calls[-1], ["window", "rename", "-s", "session:proj", "window:2",
                                           "archived-watchdog-master #de18597a"])
 
 

@@ -78,8 +78,9 @@ FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   terminal (restore, start, handoff). It refuses inside a Claude Code session ($CLAUDECODE): use rex or desktop there. retire only prints.
   desktop prints the start_session arguments (title, cwd, model, prompt) as JSON; it cannot restore or type.
   rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
-  plain terminal. The Rex session is the one labelled with the folder name of the main repo (made when missing):
-  in a git worktree the main repo's session, not the worktree folder name; --rex S overrides it. The window label is always `<role> #<short id>`, the role from the title: no --label option.
+  plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
+  label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
+  something renamed it. --rex S (label or id) overrides it. The window label is always `<role> #<short id>`, the role from the title: no --label option.
 Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the project above the cwd), --json.
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
@@ -823,7 +824,7 @@ class _Parser(argparse.ArgumentParser):
 def _frontend(p, retire=False):
     p.add_argument("--frontend", choices=("terminal", "rex", "desktop"), default="terminal")
     p.add_argument("--dry-run", action="store_true", help="print the decision and the claude line; act on no front-end")
-    p.add_argument("--rex", help="the Rex session for the window (default: the one named after the project folder)")
+    p.add_argument("--rex", help="the Rex session for the window, a label or id (default: the project's session)")
     if retire:
         p.add_argument("--yes", action="store_true", help="with a front-end that types: act, not a dry run")
 
@@ -854,6 +855,8 @@ def _launch(a):
         if a.cmd == "handoff":
             plan = {**d["new"], "project_dir": d["project_dir"]}
             return steps.start(launcher, plan, plan["name"], wait_name, wait)
+        if a.frontend == "rex" and a.yes:  # a dry run changes nothing
+            launcher.restore_label(a.project_dir)
         return steps.retire(launcher, d, a.yes, verified=lambda: is_retired(a.session), alive=_alive, descends=descends,
                             verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
                             exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30))

@@ -39,7 +39,7 @@ setup() {
   : > "$st/log"; : > "$st/spawned"; : > "$st/pids"
   export FAKE_REX_DIR="$st" HANDOFF_PROJECTS_DIR="$st/projects" HANDOFF_SESSIONS_DIR="$st/sessions" \
     HANDOFF_CACHE_DIR="$st/cache" WATCHDOG_WAIT=5 WATCHDOG_VERIFY=3 WATCHDOG_EXIT_WAIT=3 FAKE_RENAME_ENTERS=1
-  unset HANDOFF_WINDOW_TOKENS CLAUDE_CODE_MAX_CONTEXT_TOKENS
+  unset HANDOFF_WINDOW_TOKENS CLAUDE_CODE_MAX_CONTEXT_TOKENS REX_BLOCK REX_SERVER REX_SESSION
   cat > "$st/sim.py" <<'PY'
 import json, os, signal, subprocess, sys
 st = os.environ["FAKE_REX_DIR"]; sessions = os.environ["HANDOFF_SESSIONS_DIR"]
@@ -88,23 +88,38 @@ start_cmd() {  # the part of `window new` / `session new` after -c DIR ... -- : 
   while [ "$1" != "--" ]; do shift; done; shift
   python3 "$st/sim.py" start "$cwd" "$@"
 }
-# like rex: a block of another Rex session is found only with -s <its session>
+# like rex: -s takes a session id, its current label or the caller's block ($REX_BLOCK); an old label fails.
+# A block of another Rex session is found only with -s <its session> (all test blocks are in session:s1).
 blk=""; sess=""; last=""; prev=""
 for a in "$@"; do
   [ "$prev" = "-b" ] && blk="$a"; [ "$prev" = "-s" ] && sess="$a"; prev="$a"; last="$a"
 done
+sid=""
+if [ -n "$sess" ]; then
+  if [ "$sess" = "${REX_BLOCK:-none}" ]; then sid="$(cat "$st/caller-session")"
+  else sid="$(/usr/bin/jq -r --arg x "$sess" 'first(.sessions[] | select(.session_id == $x or .label == $x) | .session_id) // empty' "$st/rex-sessions.json")"
+  fi
+  [ -n "$sid" ] || { echo "session not found: $sess" >&2; exit 1; }
+fi
 case "$1" in block|send|send-key)
-  [ "$sess" = proj ] || { echo "block target not found" >&2; exit 1; } ;;
+  if [ "$blk" = "${REX_BLOCK:-none}" ]; then
+    printf '{"child":{"pid":1,"argv0":"claude","cwd":"%s"}}\n' "$(cat "$st/caller-cwd")"; exit 0
+  fi
+  [ "$sid" = session:s1 ] || { echo "block target not found" >&2; exit 1; } ;;
 esac
 case "$1" in
   session)
     case "$2" in
       ls) cat "$st/rex-sessions.json" ;;
-      new) start_cmd "$@" ;;
+      rename) /usr/bin/jq -c --arg x "$3" --arg l "$4" '(.sessions[] | select(.session_id == $x or .label == $x) | .label) = $l' "$st/rex-sessions.json" > "$st/s.tmp"
+              mv "$st/s.tmp" "$st/rex-sessions.json" ;;
+      new) /usr/bin/jq -c --arg l "$3" '.sessions += [{session_id: "session:s9", label: $l}]' "$st/rex-sessions.json" > "$st/s.tmp"
+           mv "$st/s.tmp" "$st/rex-sessions.json"; start_cmd "$@" ;;
     esac ;;
   window)
     case "$2" in
-      ls) if [ "$4" = proj ]; then cat "$st/rex-windows.json"; else echo '{"windows":[]}'; fi ;;  # $4 = -s value
+      ls) if [ "$sid" = session:s1 ]; then f="$st/rex-windows.json"; else f="$st/no-windows.json"; fi
+          /usr/bin/jq -c --arg i "$sid" '. + {session_id: $i}' "$f" ;;
       new) start_cmd "$@" ;;
       rename) : ;;
     esac ;;
@@ -118,6 +133,7 @@ SH
   chmod +x "$st/bin/rex"
   printf '{"windows":[]}\n' > "$st/rex-windows.json"  # a session with no windows (pair and 25b write their own)
   printf '{"sessions":[{"session_id":"session:s0","label":"other"},{"session_id":"session:s1","label":"proj"}]}\n' > "$st/rex-sessions.json"
+  printf '{"windows":[]}\n' > "$st/no-windows.json"
   export PATH="$st/bin:$PATH"
 }
 teardown() {
@@ -153,21 +169,34 @@ JSON
   if [ "${1:-}" = ready ]; then : > "$st/cache/$NEW_ID.ready"; fi
 }
 pid_gone() { ! kill -0 "$1" 2>/dev/null; }
+relabel() {  # relabel <label>: session:s1 (the project session) gets another label, as `rex session rename` does
+  /usr/bin/jq -c --arg l "$1" '(.sessions[] | select(.session_id == "session:s1") | .label) = $l' "$st/rex-sessions.json" > "$st/s.tmp"
+  mv "$st/s.tmp" "$st/rex-sessions.json"
+}
+learn() {  # one start while the label is still `proj`: watchdog.py learns the session id; then clear the log
+  run start --title "proj: first task" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+  : > "$st/log"
+}
+caller() {  # caller <session id> <cwd>: watchdog.py runs in a pane of that Rex session, in that folder
+  export REX_BLOCK="block:CALLER"
+  printf '%s' "$1" > "$st/caller-session"; printf '%s' "$2" > "$st/caller-cwd"
+}
 
 # 23. new → rex window new with the suffixed label and the claude --session-id line, then the name wait
 setup
 run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
 check "23 new: exits 0"                         [ "$rc" = 0 ]
-check "23 new: one window new with -c and --keep-open" grep -qE "^window new -s proj watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- claude --session-id [0-9a-f-]{36} --model claude-opus-5-5 -n $TRE #[0-9a-f]{8} --remote-control $TRE #" "$st/log"
+check "23 new: one window new with -c and --keep-open" grep -qE "^window new -s session:s1 watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- claude --session-id [0-9a-f-]{36} --model claude-opus-5-5 -n $TRE #[0-9a-f]{8} --remote-control $TRE #" "$st/log"
 check "23 new: label suffix = name suffix"     python3 -c 'import re,sys; l=open(sys.argv[1]).read(); a=re.search(r"watchdog-master #([0-9a-f]{8})",l).group(1); b=re.search(r" #([0-9a-f]{8}) --remote",l).group(1); c=re.search(r"--session-id ([0-9a-f]{8})",l).group(1); sys.exit(0 if a==b==c else 1)' "$st/log"
 check "23 new: reports the started name"       grep -qE "started $TRE #[0-9a-f]{8}" <<< "$out"
 teardown
 
 # 23b. --rex S overrides the project session: window new -s S, no session lookup
 setup
+printf '{"sessions":[{"session_id":"session:s1","label":"proj"},{"session_id":"session:s2","label":"S"}]}\n' > "$st/rex-sessions.json"
 run start --title "$T" --model claude-opus-5-5 --frontend rex --rex S --project-dir "$PROJECT"
-check "23b --rex: window new -s S"              grep -qE "^window new -s S watchdog-master #" "$st/log"
-check "23b --rex: no session ls"                not_logged "^session ls"
+check "23b --rex: window new with the id of S"  grep -qE "^window new -s session:s2 watchdog-master #" "$st/log"
+check "23b --rex: never renames that session"   not_logged "^session rename"
 teardown
 
 # 32. no Rex session named after the project → one session new that also starts the watchdog
@@ -177,7 +206,7 @@ run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PR
 check "32 session new: exits 0"                 [ "$rc" = 0 ]
 check "32 session new: one call with the window" grep -qE "^session new proj --window watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- claude --session-id " "$st/log"
 check "32 session new: no window new"           not_logged "^window new"
-check "32 session new: never in the caller's"   not_logged " -s other "
+check "32 session new: never in the caller's"   not_logged " -s (other|session:s0) "
 teardown
 
 # 24. new while T is live → no Rex call, exit 2
@@ -193,7 +222,7 @@ setup
 transcript "$OLD_ID" "$T #aaaaaaaa" "2026-11-24T10:00:00Z"
 run restore --title "$T" --frontend rex --project-dir "$PROJECT"
 check "25 restore: exits 0"                     [ "$rc" = 0 ]
-check "25 restore: window new with --resume"    logged "window new -s proj watchdog-master #aaaaaaaa -c $PROJECT --keep-open -- claude --resume $OLD_ID -n $T #aaaaaaaa"
+check "25 restore: window new with --resume"    logged "window new -s session:s1 watchdog-master #aaaaaaaa -c $PROJECT --keep-open -- claude --resume $OLD_ID -n $T #aaaaaaaa"
 : > "$st/log"
 run restore --title "$T" --frontend rex --project-dir "$PROJECT"
 check "25 restore while live: exit 2"           [ "$rc" = 2 ]
@@ -208,7 +237,7 @@ cat > "$st/rex-windows.json" <<JSON
 JSON
 run restore --title "$T" --frontend rex --project-dir "$PROJECT"
 check "25b restore: exits 0"                    [ "$rc" = 0 ]
-check "25b restore: archives the ended window first" order "window rename -s proj window:W9 archived-watchdog-master #aaaaaaaa" "window new -s proj watchdog-master #aaaaaaaa"
+check "25b restore: archives the ended window first" order "window rename -s session:s1 window:W9 archived-watchdog-master #aaaaaaaa" "window new -s session:s1 watchdog-master #aaaaaaaa"
 teardown
 
 # 26. handoff → starts the successor; nothing is sent to the old pane
@@ -245,7 +274,7 @@ teardown
 setup; pair ready
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
 check "28 retire: exits 0"                      [ "$rc" = 0 ]
-check "28 retire: the order of the Rex calls"   order "send -s proj -b block:B1 /rename deprecated $T #aaaaaaaa" "send-key -s proj -b block:B1 enter" "send -s proj -b block:B1 /exit" "send-key -s proj -b block:B1 enter" "window rename -s proj window:W1 archived-watchdog-master-aaaaaaaa"
+check "28 retire: the order of the Rex calls"   order "send -s session:s1 -b block:B1 /rename deprecated $T #aaaaaaaa" "send-key -s session:s1 -b block:B1 enter" "send -s session:s1 -b block:B1 /exit" "send-key -s session:s1 -b block:B1 enter" "window rename -s session:s1 window:W1 archived-watchdog-master-aaaaaaaa"
 check "28 retire: the old pid is gone"          pid_gone "$old_pid"
 check "28 retire: the successor still runs"     kill -0 "$new_pid"
 teardown
@@ -255,13 +284,13 @@ setup; pair ready
 export FAKE_RENAME_ENTERS=2
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
 check "29 second Enter: exits 0"                [ "$rc" = 0 ]
-check "29 second Enter: 2 Enters before /exit"  [ "$(sed -n '/\/exit/q;p' "$st/log" | grep -c '^send-key -s proj -b block:B1 enter')" = 2 ]
+check "29 second Enter: 2 Enters before /exit"  [ "$(sed -n '/\/exit/q;p' "$st/log" | grep -c '^send-key -s session:s1 -b block:B1 enter')" = 2 ]
 teardown
 setup; pair ready
 export FAKE_RENAME_ENTERS=99
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
 check "29 rename never applied: exit 7"         [ "$rc" = 7 ]
-check "29 rename never applied: no /exit sent"  not_logged "^send -s proj -b block:B1 /exit"
+check "29 rename never applied: no /exit sent"  not_logged "^send -s session:s1 -b block:B1 /exit"
 check "29 rename never applied: old pid runs"   kill -0 "$old_pid"
 teardown
 
@@ -278,6 +307,101 @@ setup; pair
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
 check "retire not ready: exit 2"                [ "$rc" = 2 ]
 check "retire not ready: no Rex call"           [ ! -s "$st/log" ]
+teardown
+
+# 33-39: the project session is addressed by its stable id; a changed label is restored with no warning (bug 2026-12-09)
+# 33. the first use of the project session stores its id
+setup
+learn
+check "33 learn: the id is stored"               grep -rqx "session:s1" "$st/cache"
+teardown
+
+# 34. the label changed → start still uses the same session and restores the label, with no warning line
+setup
+learn; relabel ci-test-workflow
+run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "34 renamed start: exits 0"                [ "$rc" = 0 ]
+check "34 renamed start: window new by id"       grep -qE "^window new -s session:s1 watchdog-master #" "$st/log"
+check "34 renamed start: no second session"      not_logged "^session new"
+check "34 renamed start: restores the label"     logged "session rename session:s1 proj"
+check "34 renamed start: no warning line"        [ -z "$(grep -F ci-test-workflow <<< "$out")" ]
+: > "$st/log"
+run start --title "proj: second task" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "34 label right again: no rename"          not_logged "^session rename"
+teardown
+
+# 35. --rex <project name> after the rename → the stored id
+setup
+learn; relabel ci-test-workflow
+run start --title "$T" --model claude-opus-5-5 --frontend rex --rex proj --project-dir "$PROJECT"
+check "35 renamed --rex: exits 0"                [ "$rc" = 0 ]
+check "35 renamed --rex: window new by id"       grep -qE "^window new -s session:s1 watchdog-master #" "$st/log"
+teardown
+
+# 36. restore after the rename → archives the ended window and starts, both by id
+setup
+learn; relabel ci-test-workflow
+transcript "$OLD_ID" "$T #aaaaaaaa" "2026-11-24T10:00:00Z"
+printf '{"windows":[{"window_id":"window:W9","label":"watchdog-master #aaaaaaaa","layers":[{"blocks":[{"block_id":"block:B9"}]}]}]}\n' > "$st/rex-windows.json"
+run restore --title "$T" --frontend rex --project-dir "$PROJECT"
+check "36 renamed restore: exits 0"              [ "$rc" = 0 ]
+check "36 renamed restore: restores the label"   logged "session rename session:s1 proj"
+check "36 renamed restore: by id, in order"      order "window rename -s session:s1 window:W9 archived-" "window new -s session:s1 watchdog-master #aaaaaaaa"
+teardown
+
+# 37. no stored id and a changed label → the session of the caller's pane, when that pane works in this project
+setup
+relabel ci-test-workflow; caller session:s1 "$PROJECT"
+run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "37 caller block: window new by id"        grep -qE "^window new -s session:s1 watchdog-master #" "$st/log"
+check "37 caller block: no second session"       not_logged "^session new"
+check "37 caller block: restores the label"      logged "session rename session:s1 proj"
+teardown
+# 37b. a caller that works in another project does not give its session away
+setup
+relabel other-name; caller session:s0 "/home/u/Developer/_work/elsewhere"
+run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "37b other caller: a new proj session"     grep -qE "^session new proj --window " "$st/log"
+check "37b other caller: stores the new id"      grep -rqx "session:s9" "$st/cache"
+check "37b other caller: renames nothing"        not_logged "^session rename"
+teardown
+
+# 37c. a session that is stored for another project is never taken (and so never renamed) through the caller's pane
+setup
+mkdir -p "$st/other-repo"
+printf '{"sessions":[{"session_id":"session:s1","label":"other-repo"}]}\n' > "$st/rex-sessions.json"
+run start --title "other-repo: task" --model claude-opus-5-5 --frontend rex --project-dir "$st/other-repo"
+: > "$st/log"; caller session:s1 "$PROJECT"
+run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "37c shared caller: a new proj session"    grep -qE "^session new proj --window " "$st/log"
+check "37c shared caller: renames nothing"       not_logged "^session rename"
+teardown
+
+# 38. the stored session is gone → the label match again
+setup
+learn
+printf '{"sessions":[{"session_id":"session:s2","label":"proj"}]}\n' > "$st/rex-sessions.json"
+run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+check "38 stale id: window new by the new id"    grep -qE "^window new -s session:s2 watchdog-master #" "$st/log"
+teardown
+
+# 39. retire --rex <project name> after the rename → the pid decides; every call goes by id
+setup; pair ready; relabel ci-test-workflow
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --rex proj --yes
+check "39 renamed retire: exits 0"               [ "$rc" = 0 ]
+check "39 renamed retire: sends by id"           logged "send -s session:s1 -b block:B1 /exit"
+check "39 renamed retire: renames the window"    logged "window rename -s session:s1 window:W1 archived-"
+teardown
+# 39b. retire after the rename restores the label only with --yes: a dry run changes nothing
+setup
+pair ready; cp "$st/pids" "$st/pids.keep"
+run start --title "proj: first task" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
+cp "$st/pids.keep" "$st/pids"; : > "$st/log"; relabel ci-test-workflow
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --project-dir "$PROJECT"
+check "39b dry run: exits 0"                     [ "$rc" = 0 ]
+check "39b dry run: no rename of any kind"       not_logged "^(session|window) rename "
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --project-dir "$PROJECT" --yes
+check "39b --yes: restores the label"            logged "session rename session:s1 proj"
 teardown
 
 # 31. help → every command that a front-end runs

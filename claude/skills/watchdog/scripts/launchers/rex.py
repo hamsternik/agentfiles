@@ -1,15 +1,22 @@
 """The Rex front-end (replaces rex-watchdog.sh). Each Rex call is printed on stderr ("+ rex ...") before it runs.
 
-Rex session: the session labelled with the folder name of the main repo, made by `rex session new` when it is missing
-(one call that also starts the watchdog in its first window). In a git worktree it is the main repo's session, not
-one named after the worktree folder; no git: the project folder name. The window cwd stays the project folder.
-`session=` overrides it. REX_SESSION never chooses it.
+Rex session of a project: addressed by its session id, never by its label (a Claude session may rename it). The id is
+stored in <context cache dir>/<main repo slug>.rex. Search order: the stored id; the session labelled with the folder
+name of the main repo; the session of the caller's pane ($REX_BLOCK) when that pane works in the same repo; else
+`rex session new` (one call that also starts the watchdog in its first window). A session stored for a project of
+another name is never taken. Each time the session is resolved, a changed label is set back, with no message.
+In a git worktree it is the main repo's session, not one named after the worktree folder; no git: the project folder
+name. The window cwd stays the project folder. `session=` (a label or id) overrides it; when it matches no session and
+is the project name, the search above applies. REX_SESSION never chooses it.
 """
 import json
+import os
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
+import context
 import project
 
 from . import CAPS, Pane, Started
@@ -37,26 +44,109 @@ class Rex:
         self.session = session
         self.run = run or _rex
 
-    def _session_labels(self):
-        return [s.get("label") for s in json.loads(self.run(["session", "ls", "--json"]) or "{}").get("sessions", [])]
+    def _sessions(self):
+        """{session id: label} of every Rex session."""
+        out = json.loads(self.run(["session", "ls", "--json"]) or "{}")
+        return {s["session_id"]: s.get("label") for s in out.get("sessions", [])}
+
+    def _matching(self, sessions):
+        """The ids that `session=` names, as an id or a label."""
+        return [i for i, label in sessions.items() if self.session in (i, label)]
+
+    @staticmethod
+    def _main(project_dir):
+        main = project.roots(project_dir)[1]
+        return main, project.name_of(main)
+
+    @staticmethod
+    def _store(main):
+        """The file of a project's session: line 1 the session id, line 2 the main repo."""
+        return context.cache_dir() / f"{context.project_slug(main)}.rex"
+
+    def _remember(self, main, sid):
+        store = self._store(main)
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(f"{sid}\n{main}\n", encoding="utf-8")
+
+    @staticmethod
+    def _stored(store):
+        try:
+            lines = store.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return None, None
+        return (lines + [None, None])[0], (lines + [None, None])[1]
+
+    def _taken(self, name):
+        """The session ids stored for a project of another name: taking one would flip its label back and forth."""
+        stored = (self._stored(f) for f in context.cache_dir().glob("*.rex"))
+        return {sid for sid, main in stored if main and Path(main).name != name}
+
+    def _callers(self, main):
+        """The id of the Rex session of the caller's pane, when the process there works in the main repo `main`."""
+        block = os.environ.get("REX_BLOCK")
+        if not block:
+            return None
+        try:
+            sid = json.loads(self.run(["window", "ls", "-s", block, "--json"]))["session_id"]
+            proc = self._process(block, block)
+            cwd = (proc.get("foreground") or proc.get("child") or {}).get("cwd")
+        except (AttributeError, KeyError, TypeError, ValueError, RexError):
+            return None
+        return sid if cwd and project.roots(cwd)[1] == main else None
+
+    def _project_session(self, project_dir):
+        """The id of the project's session, or None. Stores it and sets its label back to the project name."""
+        main, name = self._main(project_dir)
+        sessions = self._sessions()
+        sid = self._stored(self._store(main))[0]
+        if sid not in sessions:
+            taken = self._taken(name)
+            sid = next((i for i, label in sessions.items() if label == name and i not in taken), None)
+            if sid is None:
+                sid = self._callers(main)
+                if sid not in sessions or sid in taken:
+                    return None
+        self._remember(main, sid)
+        if sessions[sid] != name:
+            try:
+                self.run(["session", "rename", sid, name])
+            except RexError:
+                pass  # every call goes by id: a label that stays wrong stops nothing
+        return sid
+
+    def _target_session(self, project_dir):
+        """What `-s` gets: the id of the session that `session=` names, else of the project's session, else None."""
+        if self.session:
+            found = self._matching(self._sessions())
+            if found:
+                return found[0]
+            if self.session != self._main(project_dir)[1]:
+                return self.session  # rex reports that it does not exist
+        return self._project_session(project_dir)
+
+    def restore_label(self, project_dir):
+        """For a call that needs no session of its own (retire): set the project session's label back."""
+        if not self.session or self.session == self._main(project_dir)[1]:
+            self._project_session(project_dir)
 
     def start(self, plan):
         label, cwd = plan["window_label"], plan["project_dir"]
         tail = ["-c", cwd, "--keep-open", "--", *plan["argv"]]  # the prompt stays the last item, after `--`
-        session = self._target_session(plan)
-        if not self.session:
-            if session not in self._session_labels():
-                self.run(["session", "new", session, "--window", label, *tail])
-                return Started(where=session, window_label=label)
+        main, name = self._main(cwd)
+        session = self._target_session(cwd)
+        if session is None:
+            before = set(self._sessions())
+            self.run(["session", "new", name, "--window", label, *tail])
+            made = [i for i, text in self._sessions().items() if text == name and i not in before]
+            if made:
+                self._remember(main, made[0])
+            return Started(where=name, window_label=label)
         self.run(["window", "new", "-s", session, label, *tail])
-        return Started(where=session, window_label=label)
-
-    def _target_session(self, plan):
-        return self.session or project.name_of(project.roots(plan["project_dir"])[1])
+        return Started(where=self.session or name, window_label=label)
 
     def find_ended(self, plan, match):
-        session = self._target_session(plan)
-        if not self.session and session not in self._session_labels():
+        session = self._target_session(plan["project_dir"])
+        if session is None:
             return []
         found = []
         for w in json.loads(self.run(["window", "ls", "-s", session, "--json"]) or "{}").get("windows", []):
@@ -84,7 +174,9 @@ class Rex:
         return {(proc.get(k) or {}).get("pid") for k in ("child", "foreground")} - {None}
 
     def find_pane(self, pid):
-        for session in ([self.session] if self.session else self._session_labels()):
+        sessions = self._sessions()
+        # the pid identifies the pane: a `session=` that matches nothing (an old label) searches every session
+        for session in (self.session and self._matching(sessions)) or sessions:
             windows = json.loads(self.run(["window", "ls", "-s", session, "--json"]) or "{}").get("windows", [])
             for w in windows:
                 for layer in w.get("layers", []):

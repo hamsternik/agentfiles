@@ -14,7 +14,7 @@ NAMES = ("terminal", "rex", "desktop")
 
 @dataclass(frozen=True)
 class Pane:
-    session: str  # the front-end's session (Rex: the session label)
+    session: str  # the front-end's session (Rex: the session id)
     window: str  # the window id
     label: str  # the window label
     block: str  # the pane (Rex: block id)

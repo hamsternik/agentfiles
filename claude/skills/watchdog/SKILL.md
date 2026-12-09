@@ -30,7 +30,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
-folder) or `--frontend desktop` (it prints the `start_session` arguments as JSON). `--dry-run` or `--json` only print.
+folder, found by its stored session id, and its label is set back when something renamed it) or `--frontend desktop` (it prints the `start_session` arguments as JSON). `--dry-run` or `--json` only print.
 
 ## A. Make or replace the watchdog
 
