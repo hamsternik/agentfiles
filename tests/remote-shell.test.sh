@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The slave's login shell is fish (AF_LOGIN_SHELL), and sshd runs every
-# `ssh host cmd` as `$SHELL -c "cmd"`. This test records every remote command
-# our scripts send (stub ssh/mosh, canned output, nothing runs remotely) and
+# Login shells: fish on the master, zsh (the macOS default) on the slave
+# (AF_LOGIN_SHELL). sshd runs every `ssh host cmd` as `$SHELL -c "cmd"`.
+# This test records every remote command our scripts send (stub ssh/mosh,
+# canned output, nothing runs remotely) and
 # checks that each one parses in fish AND in /bin/sh.
 # Run: make test   (needs fish for the fish half; skipped without it)
 set -euo pipefail

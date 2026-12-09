@@ -39,5 +39,5 @@ plus the `af` CLI. See `docs/PLAN.md`.
   dotfiles `~/Developer/_hamsternik/dotfiles`, projects by `group` in `~/Developer/_work` or
   `~/Developer/_hamsternik`, worktrees in `<group folder>/.worktrees`. Only tool locations
   (`.ssh`, `.claude`, `.config`, `.vim`, `Library`) are allowed in `~`; `tests/layout.test.sh` checks it.
-- The slave's login shell is fish: every remote command (`ssh host cmd`) must parse in fish and
-  sh (`tests/remote-shell.test.sh`).
+- Login shells: fish on the master, zsh (the macOS default) on the slave. Every remote command
+  (`ssh host cmd`) must parse in fish and sh (`tests/remote-shell.test.sh`).
