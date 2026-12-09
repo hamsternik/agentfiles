@@ -1,6 +1,6 @@
 # agentfiles (watchdog): session prompt
 
-`agentfiles-watchdog` v1.0 · 2026-12-09 · owner: the owner · watchdog id: (step 2 writes it) · written by: (the session that ran the launcher) · instructions in ASD-STE100 Simplified Technical English
+`agentfiles-watchdog` v1.0 · 2026-12-09 · owner: the owner · watchdog id: cea7061c-271d-4dd2-af9a-cd3436f2f6c0 (slave) · written by: cea7061c (first watchdog) · instructions in ASD-STE100 Simplified Technical English
 
 **Start.** `python3 ~/.claude/skills/watchdog/scripts/watchdog.py start --model <opus|sonnet> [--machine <master|slave>]
 [--frontend rex|desktop]` in this project on the <master|slave> (not Fable). It names the session "agentfiles (watchdog) #<id>"
