@@ -49,8 +49,8 @@ for anchor in \
   "CronCreate" \
   "one line per milestone" \
   "each id with" \
-  "The watchdog chat is an inbox" \
-  "answer in your own window" \
+  "The owner discusses all project work in the watchdog chat" \
+  "dialog open: <topic>" \
   "Check before passing on" \
   "No polling" \
   "40 %" \
