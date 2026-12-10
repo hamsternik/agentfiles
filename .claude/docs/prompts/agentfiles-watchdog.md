@@ -54,7 +54,7 @@ Inbox: skill `triage-inbox`, `project: "agentfiles"`, `type: decision`, `links.r
 | Machine | Checkout | How to reach it from the other one | Notes |
 |---|---|---|---|
 | slave | `~/Developer/_hamsternik/agentfiles` | Rex host label `sm` | watchdog-slave (this one); **writes the decision queue** |
-| master | `~/Developer/_hamsternik/agentfiles` | Rex host label `mm` | watchdog-master: "agentfiles (watchdog-master) #3a349a7a"; reads the queue, asks the slave watchdog to add rows |
+| master | `~/Developer/_hamsternik/agentfiles` | Rex host label `mm` | watchdog-master: "agentfiles (watchdog-master) #4439b3d5"; reads the queue, asks the slave watchdog to add rows |
 
 ## Report
 
