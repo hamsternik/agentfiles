@@ -80,11 +80,13 @@ The caller's own window, Rex session or environment never changes a name.
   one call `rex session new <proj> --window "<label>" -c DIR --keep-open -- argv` makes it and starts the
   watchdog in its first window. The Rex CLI works outside a Rex pane (`--autostart`), so `--frontend rex` works from
   a plain terminal too. `--rex S` is an explicit override.
-- Rex window label: `<role> #<short id>`. The role is the text in the last `( … )` of the fixed title; a title with
-  no `( … )` is the role as it is. No project name: the Rex session already has it.
-  `proj (watchdog-master)` → `watchdog-master #de18597a`; `proj (watchdog-slave)` → `watchdog-slave #…`;
-  `proj/ (watchdog)` → `watchdog #…`.
-- `retire` renames the window to `archived-<window label>` (`archived-watchdog-master #de18597a`).
+- Rex window label (since 2026-12-11): a new title `watchdog (<project>:<master|slave>)` gives the full title and
+  the short id: `watchdog (agentfiles:master) #de18597a`.
+- Deprecated, kept while old watchdogs run: an old title gives `<role> #<short id>`. The role is the text in the
+  last `( … )` of the fixed title; a title with no `( … )` is the role as it is. No project name: the Rex session
+  already has it. `proj (watchdog-master)` → `watchdog-master #de18597a`; `proj (watchdog-slave)` →
+  `watchdog-slave #…`; `proj/ (watchdog)` → `watchdog #…`.
+- `retire` renames the window to `archived-<window label>` (`archived-watchdog (agentfiles:master) #de18597a`).
 - No `--label` option. `label_for(label, session)` (now `<label>-<id>`) becomes `window_label_for(title, session)`.
 
 ### Front-end text out of the decisions
@@ -116,7 +118,8 @@ Front-end option
 5. `--frontend rex` with no `rex` on PATH → a clear error, exit 64, nothing started.
 
 Names
-6. `window_label_for`: `proj (watchdog-master)` → `watchdog-master #<id>`; `proj/ (watchdog)` → `watchdog #<id>`;
+6. `window_label_for`: `watchdog (agentfiles:master)` → `watchdog (agentfiles:master) #<id>` (since 2026-12-11);
+   old titles keep their labels: `proj (watchdog-master)` → `watchdog-master #<id>`; `proj/ (watchdog)` → `watchdog #<id>`;
    `a (b) (watchdog-slave)` → `watchdog-slave #<id>`; `plain title` → `plain title #<id>`; a title that already
    ends in ` #<8 hex>` → one ` #<id>` only (protects: the project name in the label, and a doubled id).
 7. `new`, `restore`, `handoff` of `proj (watchdog-master)` from callers in the windows `feature-review` and
@@ -189,7 +192,8 @@ Contract
 2. `rex-watchdog.sh` is rewritten in Python as the `rex` launcher and then removed (v1 review).
 3. One naming rule for every caller; no `--label` (v2 review).
 4. Rex session = the project folder name, made when missing; `--frontend rex` works outside Rex (v3 review).
-5. Window label `watchdog-<master|slave> #<short id>`: the role from the title, no project name (v4 review).
+5. Window label of an old title `watchdog-<master|slave> #<short id>`: the role from the title, no project name
+   (v4 review). Since 2026-12-11 a new title gives the full title: `watchdog (<project>:<machine>) #<short id>`.
 6. Default front-end `terminal`, no detection from the environment (v5 review, KISS).
 
 ## Open questions
@@ -233,8 +237,9 @@ bulk-job rule):
 
 Follow-ups (not in this plan):
 - Done (2026-11-26): `restore` left the old window of the exited session open (`--keep-open`) with the same label.
-  Now `restore --frontend rex` first renames each ended window of the session (`old_window_label`: the new label or the
-  old `<label>-<short id>`; never an `archived-…` one; never a window with a live process) to `archived-<label>`
+  Now `restore --frontend rex` first renames each ended window of the session (`old_window_label`: the current label, the label
+  `watchdog-<machine> #<short id>` before 2026-12-11, the old `<label>-<short id>`, or, for an old-format title, a
+  new-title label with the same short id; never an `archived-…` one; never a window with a live process) to `archived-<label>`
   (`find_ended` capability; tests D1, A1-A4, R1-R2, shell 25b).
 - The slave did not answer ssh at the build: its live sessions were not checked for the old `rex-watchdog.sh retire`
   text before its next `git pull`.
