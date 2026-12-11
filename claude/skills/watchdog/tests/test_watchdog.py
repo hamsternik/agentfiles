@@ -261,10 +261,10 @@ class TestRestore(Base):
         self.assertEqual((best["session"], [f["session"] for f in forks]), (NEW_ID, [OLD_ID]))
 
     def test_summary_fields_and_level(self):
-        self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z", model="claude-sonnet-5-5", mode="acceptEdits", tokens=450_000)
+        self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z", model="claude-sonnet-5-5", mode="acceptEdits", tokens=500_000)
         best, _ = self.find()
         self.assertEqual((best["model"], best["permission_mode"], best["tokens"], best["level"]),
-                         ("claude-sonnet-5-5", "acceptEdits", 450_000, "handoff"))
+                         ("claude-sonnet-5-5", "acceptEdits", 500_000, "handoff"))
 
     # use cases 1-2: the restore prompt is the last argv item, after every flag, on both paths
     def test_resume_argv(self):

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Claude Code status line of every machine (agentfiles). Bold green directory,
 # then in magenta what a watchdog needs: model, short session id, context %,
-# HAND OFF / OVER at the hand-off limits. It also records the window size for
+# HAND OFF from the hand-off limit. It also records the window size for
 # the handoff-session-context skill. install_statusline (lib/common.sh) sets it
 # in ~/.claude/settings.json. Claude Code sends the session JSON on stdin.
 

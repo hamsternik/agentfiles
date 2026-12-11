@@ -283,7 +283,7 @@ install_watchdog_guard() {
 }
 
 # install_statusline: claude/statusline.sh (directory, model, short session id,
-# context %, HAND OFF / OVER) in ~/.claude/settings.json; it also records the window
+# context %, HAND OFF) in ~/.claude/settings.json; it also records the window
 # size for handoff-session-context. A statusline of another script is left alone.
 install_statusline() {
   local ctx="$AF_ROOT/claude/skills/handoff-session-context/scripts/context.py"

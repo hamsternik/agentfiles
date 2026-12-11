@@ -125,13 +125,16 @@ class TestWindow(Tmp):
 class TestLevel(unittest.TestCase):
     def test_levels_1m_and_200k(self):
         for window in (M, 200_000):
-            for pct, want in [(39.9, "ok"), (40, "handoff"), (49.9, "handoff"), (50, "over"), (80, "over")]:
+            for pct, want in [(39.9, "ok"), (45, "ok"), (49.9, "ok"), (50, "handoff"), (80, "handoff"), (99, "handoff")]:
                 tokens = int(window * pct / 100)
                 self.assertEqual(context.level(tokens, window, {})[0], want, (window, pct))
 
     def test_env_overrides_limits(self):
-        self.assertEqual(context.level(300_000, M, {"HANDOFF_AT_PCT": "30", "HANDOFF_MAX_PCT": "35"})[0], "handoff")
-        self.assertEqual(context.level(360_000, M, {"HANDOFF_AT_PCT": "30", "HANDOFF_MAX_PCT": "35"})[0], "over")
+        self.assertEqual(context.level(299_000, M, {"HANDOFF_AT_PCT": "30"})[0], "ok")
+        self.assertEqual(context.level(300_000, M, {"HANDOFF_AT_PCT": "30"})[0], "handoff")
+
+    def test_max_pct_env_is_gone(self):  # owner 2026-12-11: no upper limit
+        self.assertEqual(context.level(900_000, M, {"HANDOFF_MAX_PCT": "60"})[0], "handoff")
 
     def test_pct(self):
         self.assertAlmostEqual(context.level(450_000, M, {})[1], 45.0)
@@ -145,7 +148,8 @@ class TestHook(Tmp):
         return context.hook(stdin, self.env, self.cache)
 
     def test_silent_below_the_limit(self):
-        self.assertEqual(self.run_hook("s", 399_999), "")
+        for tokens in (399_999, 410_000, 450_000, 499_999):   # 40 % and 45 % ask no more
+            self.assertEqual(self.run_hook("s", tokens), "", tokens)
 
     def test_silent_when_stop_hook_active(self):
         self.assertEqual(self.run_hook("s", 600_000, active=True), "")
@@ -155,27 +159,31 @@ class TestHook(Tmp):
         self.assertEqual(context.hook(stdin, self.env, self.cache), "")
         self.assertEqual(context.hook("not json", self.env, self.cache), "")
 
-    def test_blocks_once_per_5_pct_step(self):
-        out = json.loads(self.run_hook("s", 410_000))
+    def test_at_50_asks_to_tell_finish_tasks_then_hand_off(self):
+        out = json.loads(self.run_hook("s", 510_000))
         self.assertEqual(out["decision"], "block")
-        self.assertIn("handoff-session-context", out["reason"])
-        self.assertIn("410,000", out["reason"])
-        self.assertEqual(self.run_hook("s", 440_000), "")          # same step 40
-        self.assertEqual(json.loads(self.run_hook("s", 450_000))["decision"], "block")  # step 45
-        self.assertEqual(self.run_hook("s", 470_000), "")          # same step 45
+        for word in ("handoff-session-context", "510,000", "owner", "watchdog", "active tasks"):
+            self.assertIn(word, out["reason"])
+        self.assertFalse(out["reason"].startswith("LAST LIMIT"))
 
-    def test_blocks_every_time_at_50_pct(self):
-        for _ in range(3):
-            out = json.loads(self.run_hook("s", 520_000))
-            self.assertEqual(out["decision"], "block")
-            self.assertTrue(out["reason"].startswith("LAST LIMIT"))
+    def test_reminder_once_per_5_pct_step_and_no_upper_limit(self):
+        self.assertEqual(json.loads(self.run_hook("s", 500_000))["decision"], "block")   # step 50
+        self.assertEqual(self.run_hook("s", 540_000), "")                                # same step
+        self.assertEqual(json.loads(self.run_hook("s", 550_000))["decision"], "block")   # step 55
+        self.assertEqual(self.run_hook("s", 570_000), "")
+        for tokens in (600_000, 700_000, 900_000):                                       # never "LAST LIMIT"
+            out = json.loads(self.run_hook("s", tokens))
+            self.assertEqual(out["decision"], "block", tokens)
+            self.assertNotIn("LAST LIMIT", out["reason"])
+            self.assertIn("active tasks", out["reason"])
 
     def test_silent_after_mark_done(self):
         context.mark_done("s", "/p/HANDOFF.md", self.cache)
         self.assertEqual(self.run_hook("s", 900_000), "")
 
     def test_200k_model(self):  # an unknown model: the safe 200 k window
-        out = json.loads(self.run_hook("h", 85_000, model="some-new-model"))
+        self.assertEqual(self.run_hook("h", 85_000, model="some-new-model"), "")
+        out = json.loads(self.run_hook("h", 105_000, model="some-new-model"))
         self.assertEqual(out["decision"], "block")
 
     def test_haiku_has_a_1m_window(self):  # 2026-11-26 probe: Haiku 5.5 statusline 8 % at about 79 k tokens
@@ -220,9 +228,10 @@ class TestStatusline(Tmp):
         self.line(12)
         self.assertEqual(context.window_for("abcdef1234567890", None, {}, self.cache), (M, "cache"))
 
-    def test_marks_handoff_and_over(self):
-        self.assertEqual(self.line(41), "Opus 5.5 #abcdef12 ctx 41% HAND OFF")
-        self.assertEqual(self.line(50), "Opus 5.5 #abcdef12 ctx 50% OVER")
+    def test_marks_handoff_from_50_and_no_over(self):
+        self.assertEqual(self.line(41), "Opus 5.5 #abcdef12 ctx 41%")
+        self.assertEqual(self.line(50), "Opus 5.5 #abcdef12 ctx 50% HAND OFF")
+        self.assertEqual(self.line(75), "Opus 5.5 #abcdef12 ctx 75% HAND OFF")
 
     def test_limits_from_env(self):
         self.env = {"HANDOFF_AT_PCT": "30"}
@@ -360,7 +369,7 @@ class TestInstallHook(Tmp):
 
 class TestSizeCli(Tmp):
     def test_size_line_and_json(self):
-        self.transcript("s", [usage_line("t", "claude-opus-5-5", 100, 200_000, 250_000)], cwd="/w/p")
+        self.transcript("s", [usage_line("t", "claude-opus-5-5", 100, 250_000, 250_000)], cwd="/w/p")
         env = {**os.environ, "HANDOFF_PROJECTS_DIR": str(self.projects), "HANDOFF_CACHE_DIR": str(self.cache)}
         env.pop("HANDOFF_WINDOW_TOKENS", None)
         env.pop("CLAUDE_CODE_MAX_CONTEXT_TOKENS", None)
@@ -368,7 +377,7 @@ class TestSizeCli(Tmp):
                            text=True, capture_output=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(),
-                         "tokens=450100 window=1000000 pct=45.0 level=handoff model=claude-opus-5-5 source=table")
+                         "tokens=500100 window=1000000 pct=50.0 level=handoff model=claude-opus-5-5 source=table")
         r = subprocess.run([sys.executable, str(SCRIPT), "size", "--session", "s", "--cwd", "/w/p", "--json"],
                            text=True, capture_output=True, env=env)
         self.assertEqual(json.loads(r.stdout)["level"], "handoff")

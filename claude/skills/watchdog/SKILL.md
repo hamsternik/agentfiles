@@ -58,7 +58,7 @@ Run in a session whose folder is the project, on the machine where the watchdog 
 
 ## B. Hand-off
 
-At 40 % of the context window (the Stop hook of `handoff-session-context` asks), or when a new session has tools this one
+At 50 % of the context window (the Stop hook of `handoff-session-context` asks; tell the owner one line and finish the active tasks first), or when a new session has tools this one
 lacks: write the state into the project part (sessions table with the time in UTC, open items, open D-rows, facts only this
 session knows) and raise its version line. Ask the owner in chat for the commit of the project part (no default). Then run the
 hand-off of the skill `handoff-session-context` (`$W handoff …`, same machine, same model unless the owner says another). The

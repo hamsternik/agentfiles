@@ -13,8 +13,9 @@ Standard library only. Read-only on transcripts; writes only small files in the 
     context.py install-statusline --settings ~/.claude/settings.json --command "<cmd>"   set the minimal statusline
 
 Context now = input + cache write + cache read tokens of the newest main-part reply in the transcript.
-Levels: ok < HANDOFF_AT_PCT (40) <= handoff < HANDOFF_MAX_PCT (50) <= over, as a share of the model's window.
-Env: HANDOFF_WINDOW_TOKENS, HANDOFF_AT_PCT, HANDOFF_MAX_PCT, HANDOFF_CACHE_DIR, HANDOFF_PROJECTS_DIR.
+Levels: ok < HANDOFF_AT_PCT (50) <= handoff, as a share of the model's window. No upper limit: the session finishes its
+active tasks, then hands off; the Stop hook reminds at each further STEP_PCT.
+Env: HANDOFF_WINDOW_TOKENS, HANDOFF_AT_PCT, HANDOFF_CACHE_DIR, HANDOFF_PROJECTS_DIR.
 """
 import argparse
 import datetime
@@ -122,18 +123,17 @@ def window_for(session, model, env, cache):
     return (1_000_000 if any(k in m for k in ("opus", "fable", "sonnet", "haiku")) else 200_000), "table"
 
 
-def _limits(env):
+def _limit(env):
     try:
-        return float(env.get("HANDOFF_AT_PCT") or 40), float(env.get("HANDOFF_MAX_PCT") or 50)
+        return float(env.get("HANDOFF_AT_PCT") or 50)
     except ValueError:
-        return 40.0, 50.0
+        return 50.0
 
 
 def level(tokens, window, env):
-    """(level, pct): ok, handoff or over."""
-    at, top = _limits(env)
+    """(level, pct): ok or handoff."""
     pct = tokens * 100.0 / window if window else 0.0
-    return ("over" if pct >= top else "handoff" if pct >= at else "ok"), pct
+    return ("handoff" if pct >= _limit(env) else "ok"), pct
 
 
 def measure(session=None, transcript=None, cwd=None, env=os.environ):
@@ -166,11 +166,10 @@ def hook(stdin_text, env, cache):
         lvl, pct = level(tokens, window, env)
         if lvl == "ok":
             return ""
-        text = (f"Context {tokens:,} of {window:,} tokens ({pct:.1f} %). Run the skill {SKILL} now: "
-                f"finish the current step, write the hand-off file, start the successor.")
-        if lvl == "over":
-            return json.dumps({"decision": "block", "reason": f"LAST LIMIT {_limits(env)[1]:g} %. " + text})
-        at = _limits(env)[0]
+        text = (f"Context {tokens:,} of {window:,} tokens ({pct:.1f} %). Tell the owner in one line (a work session: "
+                f"tell its watchdog) the context size and the open tasks. Finish the active tasks. "
+                f"Then run the skill {SKILL}: write the hand-off file, start the successor.")
+        at = _limit(env)
         step = int(at + STEP_PCT * ((pct - at) // STEP_PCT))
         warned = cache / f"{session}.warned"
         try:
@@ -206,7 +205,7 @@ def record(stdin_text, cache):
 
 def statusline(stdin_text, env, cache):
     """The minimal statusline: what a watchdog needs. Records the window, returns
-    "<model> #<short id> ctx <pct>%" plus HAND OFF or OVER at the limits. Never raises."""
+    "<model> #<short id> ctx <pct>%" plus HAND OFF from the limit. Never raises."""
     try:
         d = json.loads(stdin_text)
         if not isinstance(d, dict):
@@ -219,8 +218,7 @@ def statusline(stdin_text, env, cache):
         if used is None:
             return f"{model} #{session} ctx -"
         pct = float(used)
-        at, top = _limits(env)
-        mark = " OVER" if pct >= top else " HAND OFF" if pct >= at else ""
+        mark = " HAND OFF" if pct >= _limit(env) else ""
         return f"{model} #{session} ctx {pct:.0f}%{mark}"
     except Exception:
         return ""

@@ -53,7 +53,8 @@ for anchor in \
   "dialog open: <topic>" \
   "Check before passing on" \
   "No polling" \
-  "40 %" \
+  "50 % of the context window" \
+  "active tasks" \
   "watchdog-<machine>" \
   "names the model" \
   "No Fable by default" \
@@ -68,6 +69,11 @@ for anchor in \
   "ASD-STE100"; do
   check "rules.md: $anchor"                     holds "$skill/rules.md" "$anchor"
 done
+
+# Owner 2026-12-11: 50 % for every session; finish the active tasks, then hand off; no 40 % and no upper limit.
+check "rules.md: no 40 % limit"                 lacks "$skill/rules.md" "40 %"
+check "SKILL.md: no 40 % limit"                 lacks "$skill/SKILL.md" "40 %"
+check "rules.md: no 70 % limit"                 lacks "$skill/rules.md" "70 %"
 
 # Row titles (queue-titles prompt, use cases 20-21): rule 2 asks for them; every documented add has a title.
 check "rules.md: D-id with its title"           holds "$skill/rules.md" "write each D-id with its title"

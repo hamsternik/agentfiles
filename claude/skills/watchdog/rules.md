@@ -76,10 +76,11 @@ Wake-ups only for the 2 h decision default. Session reports arrive as notificati
 Do not loop on `list_sessions`, on a file, or with "are you done?" messages. To hear when a local session ends a turn, use a
 one-shot idle notice.
 
-## 7. Hand-off at 40 % of the context window
+## 7. Hand-off at 50 % of the context window
 
-At 40 % of the context window the watchdog hands off; by 50 % the successor runs (skill `handoff-session-context`: its Stop hook
-asks, `context.py size` measures). Also hand off when a new session has tools that this one lacks. First write the state into the
+At 50 % of the context window the watchdog tells the owner one line: the context size and the open tasks. It finishes all active
+tasks. Then it hands off (skill `handoff-session-context`: its Stop hook reminds at each further 5 %, `context.py size`
+measures). There is no upper limit while tasks are active. Also hand off when a new session has tools that this one lacks. First write the state into the
 project part (sessions table, open items, facts only this session knows) and raise its version; then SKILL.md, procedure B. The
 successor finds its id in its first prompt (`ready --session <id>`), writes it into the project memory and the docs, tells the
 live sessions "report here only", and retires the old session (`watchdog.py retire`; archive, never delete).
@@ -121,8 +122,8 @@ A bulk AI job = more than 5 sub-agents in all, more than 1 child session, or mor
 - **Model** in every start line (rule 8).
 - **Budget stop.** The start line gives the job budget. The parent reads `get_usage` at each check and starts no new agent at the
   first of: the job budget, 60 % of the weekly limit, 50 % of the weekly Fable limit. Then it reports and waits for the owner.
-- **Small parents.** A parent does not read the items itself, keeps its state in a run file, and hands off at 40 % of its
-  context window (rule 7).
+- **Small parents.** A parent does not read the items itself, keeps its state in a run file, and at 50 % of its context
+  window tells its watchdog one line (size, open tasks), finishes its active tasks and hands off (rule 7).
 
 ## 12. Deleting files: only after the task is closed
 

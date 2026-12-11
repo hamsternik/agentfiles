@@ -42,7 +42,9 @@ check "SKILL.md names no rex-watchdog.sh"      lacks "$skill/SKILL.md" 'rex-watc
 check "SKILL.md names --frontend rex"           holds "$skill/SKILL.md" "--frontend rex"
 check "SKILL.md has no --label"                 lacks "$skill/SKILL.md" '[-][-]label'
 check "SKILL.md leaves rename to the owner"      holds "$skill/SKILL.md" "/rename"
-check "SKILL.md names the limits"               holds "$skill/SKILL.md" "40 %"
+check "SKILL.md names the limit"                holds "$skill/SKILL.md" "50 %"
+check "SKILL.md has no 40 % limit"              lacks "$skill/SKILL.md" "40 %"
+check "SKILL.md: finish the active tasks first" holds "$skill/SKILL.md" "active tasks"
 check "template exists"                         [ -f "$skill/templates/handoff.md" ]
 for section in "## State" "## Open items" "## Facts" "## Next steps" "## Hand-off steps"; do
   check "template has $section"                 holds "$skill/templates/handoff.md" "$section"

@@ -1,13 +1,14 @@
 ---
 name: handoff-session-context
-description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (hand off at 40 % of the model's window, the successor runs by 50 %). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and retiring a watchdog is the skill `watchdog`.
+description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (at 50 % of the model's window the session tells the owner, finishes its active tasks, then hands off). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and retiring a watchdog is the skill `watchdog`.
 ---
 
 # Hand off the session context
 
 A session stays below about half of its context window: a big context costs more per turn and the model makes more
-mistakes. At **40 %** of the window the session hands off; by **50 %** the successor runs. (1 M window: 400 k / 500 k;
-200 k window: 80 k / 100 k.) Decision D50 of the owner, 2026-11-23; skill since 2026-11-24.
+mistakes. At **50 %** of the window the session tells the owner one line (a work session: its watchdog): the context size and
+the open tasks. It finishes its active tasks, then it hands off. There is no upper limit while tasks are active. (1 M window:
+500 k; 200 k window: 100 k.) Decision D50 of the owner, 2026-11-23, changed 2026-12-11; skill since 2026-11-24.
 
 Set-up: `C=${CLAUDE_SKILL_DIR}/scripts/context.py`, `W=~/.claude/skills/watchdog/scripts/watchdog.py` (the user-level skill `watchdog`).
 This session's id is `${CLAUDE_SESSION_ID}`.
@@ -17,20 +18,20 @@ by the agentfiles watchdog step; not at user level.
 ## Check the size
 
 `python3 $C size --session ${CLAUDE_SESSION_ID}` prints
-`tokens=… window=… pct=… level=ok|handoff|over model=… source=cache|table|env|maxctx`.
+`tokens=… window=… pct=… level=ok|handoff model=… source=cache|table|env|maxctx`.
 
 - Tokens: input + cache write + cache read of the newest reply in this session's transcript.
 - Window: the statusline cache (`~/.claude/context-window/<id>.json`), else the model table (Opus, Fable, Sonnet,
-  Haiku 1 M; unknown 200 k). `HANDOFF_WINDOW_TOKENS`, `HANDOFF_AT_PCT`, `HANDOFF_MAX_PCT` override.
-- A loop session (chain watcher, OCR parent, watchdog) runs the check at each wake-up. At `handoff` or `over`: hand off.
+  Haiku 1 M; unknown 200 k). `HANDOFF_WINDOW_TOKENS`, `HANDOFF_AT_PCT` override.
+- A loop session (chain watcher, OCR parent, watchdog) runs the check at each wake-up. At `handoff`: tell, finish the active tasks, then hand off.
 - A watchdog may check a loop session of its machine with `--session <that id>` and ask it to run this skill.
 
-The Stop hook (`context.py hook`, project `settings.local.json`) runs the same check after each turn. At 40 % and at 45 % it asks once;
-from 50 % it asks after every turn. After step 4 below it stays silent for this session.
+The Stop hook (`context.py hook`, project `settings.local.json`) runs the same check after each turn. From 50 % it asks once, then reminds at each further 5 %
+(55, 60, …); the text: tell the owner, finish the active tasks, then run this skill. After step 4 below it stays silent for this session.
 
 ## Hand off
 
-1. **Finish the current step.** Start no new work. Stop the loop: delete this session's crons, set no new wake-up.
+1. **Finish the active tasks.** Start no new work. Stop the loop: delete this session's crons, set no new wake-up.
 2. **Write the hand-off file** from `${CLAUDE_SKILL_DIR}/templates/handoff.md`. Place:
    - the session works with a `RUN.md` (a job, batch or chain folder): `HANDOFF.md` in that folder;
    - else: `python3 $C handoff-path --cwd "$PWD" --title "<session title>"` (`docs/local/` of the repo, else the cwd).

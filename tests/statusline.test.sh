@@ -29,7 +29,9 @@ check "records the window size"           [ -f "$tmp/cache/abcdef1234567890.json
 line "$tmp/homework" 12
 check "a sibling of home is not shortened" [ "$out" = "$tmp/homework Opus 5.5 #abcdef12 ctx 12%" ]
 line "/opt" 42
-check "marks the hand-off"                [ "$out" = "/opt Opus 5.5 #abcdef12 ctx 42% HAND OFF" ]
+check "no mark below 50 %"                [ "$out" = "/opt Opus 5.5 #abcdef12 ctx 42%" ]
+line "/opt" 52
+check "marks the hand-off from 50 %"      [ "$out" = "/opt Opus 5.5 #abcdef12 ctx 52% HAND OFF" ]
 out="$(printf 'garbage' | HOME="$tmp/home" HANDOFF_CACHE_DIR="$tmp/cache" PATH="/usr/bin:/bin" sh "$script" 2>&1 | plain)"
 check "bad input prints no error"         [ "$(printf '%s' "$out" | tr -d ' ')" = "" ]
 check "no home path in the script"        lacks /Users/ "$script"
