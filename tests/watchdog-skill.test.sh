@@ -55,7 +55,7 @@ for anchor in \
   "No polling" \
   "50 % of the context window" \
   "active tasks" \
-  "watchdog-<machine>" \
+  "watchdog (<project>:<master|slave>)" \
   "names the model" \
   "No Fable by default" \
   "master or slave" \

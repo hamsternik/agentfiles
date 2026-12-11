@@ -438,6 +438,32 @@ class TestReadyRetire(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("title", r.stderr)
 
+    def test_loose_title_is_not_a_watchdog_title(self):  # owner 2026-12-11: one strict matcher
+        for name in ("proj: watchdog hand-off at 50 % #aaaaaaaa", "x-watchdog #aaaaaaaa"):
+            self.live(OLD_ID, name)
+            r = self.retire()
+            self.assertEqual(r.returncode, 2, name)
+            self.assertIn("not a watchdog title", r.stderr)
+            for f in self.sessions.glob("*.json"):
+                f.unlink()
+
+    def test_old_and_new_titles_retire_and_the_successor_matches(self):
+        for title in ("proj (watchdog)", "proj (watchdog-master)", "watchdog (proj:master)"):
+            for f in self.sessions.glob("*.json"):
+                f.unlink()
+            self.live(OLD_ID, f"{title} #aaaaaaaa")
+            self.live(NEW_ID, f"{title} #bbbbbbbb")
+            self.assertEqual(self.cli("ready", "--session", NEW_ID).returncode, 0)
+            r = self.retire("--caller", NEW_ID)
+            self.assertEqual(r.returncode, 0, (title, r.stderr))
+            self.assertEqual(json.loads(r.stdout)["new_name"], f"deprecated {title} #aaaaaaaa")
+
+    def test_window_label_of_the_new_title(self):
+        sid = "dd18597a-0000-4000-8000-000000000001"
+        self.assertEqual(wd.window_label_for("watchdog (agentfiles:master)", sid), "watchdog-master #dd18597a")
+        self.assertEqual(wd.window_label_for("watchdog (agentfiles:slave) #dd18597a", sid), "watchdog-slave #dd18597a")
+        self.assertEqual(wd.window_label_for("proj (watchdog-master)", sid), "watchdog-master #dd18597a")  # old: as before
+
     def test_plan(self):
         old_pid, _ = self.setup_pair()  # _ = the successor's pid
         r = self.retire("--caller", NEW_ID)

@@ -3,8 +3,8 @@
 `{{PROJECT}}-watchdog` v1.0 · {{DATE}} · owner: the owner · watchdog id: (step 2 writes it) · written by: (the session that ran the launcher) · instructions in ASD-STE100 Simplified Technical English
 
 **Start.** `python3 ~/.claude/skills/watchdog/scripts/watchdog.py start --model <opus|sonnet> [--machine <master|slave>]
-[--frontend rex|desktop]` in this project on the <master|slave> (not Fable). It names the session "{{PROJECT}} (watchdog) #<id>"
-(or "(watchdog-<machine>)" when the Machines table lists 2 or more) and its first prompt runs this file. Pin the session.
+[--frontend rex|desktop]` in this project on the <master|slave> (not Fable). It names the session "watchdog ({{PROJECT}}:<master|slave>) #<id>"
+(always with the machine; `--machine` may be left out when the Machines table lists 1) and its first prompt runs this file. Pin the session.
 
 **Rules.** The full watchdog rule set is in the skill `watchdog`: read `~/.claude/skills/watchdog/rules.md`
 first. This file holds only the project part. Project rules: the project `CLAUDE.md` and the memory index.

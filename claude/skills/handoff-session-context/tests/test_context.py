@@ -195,6 +195,30 @@ class TestHook(Tmp):
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
+class TestWatchdogTitle(unittest.TestCase):
+    """One strict matcher (owner 2026-12-11). New: `watchdog (<project>:<master|slave>) #<8 hex>`.
+    Old strict forms stay for running watchdogs until their next hand-off."""
+
+    def test_new_format(self):
+        for t in ("watchdog (agentfiles:master) #4439b3d5", "watchdog (agentfiles:slave) #cea7061c",
+                  "watchdog (shelf-app:master) #f2bc0eb9", "watchdog (agentfiles:master)", "watchdog (my.app_2:slave)"):
+            self.assertTrue(context.is_watchdog_title(t), t)
+
+    def test_old_strict_forms(self):
+        for t in ("agentfiles (watchdog) #4439b3d5", "agentfiles (watchdog-master) #4439b3d5",
+                  "shelf-app (watchdog-slave)", "proj/ (watchdog)", "a (b) (watchdog-slave) #0a1b2c3d",
+                  "proj (watchdog-livecheck) #b7e63c93"):
+            self.assertTrue(context.is_watchdog_title(t), t)
+
+    def test_false_positives(self):
+        for t in ("agentfiles: watchdog hand-off at 50 % #8c1839c1", "fix watchdog bug", "watchdog", "x-watchdog",
+                  "x (watchdog) y", "watchdog inline guard", "fix the watchdog (queue)", "myproj-watchdog",
+                  "watchdog (agentfiles) #4439b3d5", "watchdog (agentfiles:laptop) #4439b3d5",
+                  "watchdog (agentfiles:master) #4439b3d", "watchdog (:master) #4439b3d5", "deprecated watchdog (a:master) #4439b3d5",
+                  "", None, 42):
+            self.assertFalse(context.is_watchdog_title(t), t)
+
+
 class TestRecord(Tmp):
     def test_writes_cache(self):
         context.record(json.dumps({"session_id": "s", "model": {"id": "claude-opus-5-5"},

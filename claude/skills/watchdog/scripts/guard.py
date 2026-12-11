@@ -1,6 +1,6 @@
 """The guard of a watchdog: a PreToolUse hook, so a watchdog session does no file work inline (rules.md, rule 1).
 
-In a session whose name has "(watchdog", Edit, Write and NotebookEdit pass only on the watchdog's own files: the
+In a session whose name is a watchdog title (context.is_watchdog_title), Edit, Write and NotebookEdit pass only on the watchdog's own files: the
 project memory, the project part, the decision queue, hand-off files and route prompt files. A sub-agent passes: it
 does routed work. Bash and MCP file tools are not checked. Standard library only; no CLI (watchdog.py is the one entry
 point).
@@ -14,7 +14,6 @@ from pathlib import Path
 import context
 import project
 
-MARK = "(watchdog"
 PATH_KEYS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 MATCHER = "|".join(PATH_KEYS)
 # A missing script must not block: python3 exits 2 for a file it cannot open, and 2 refuses the tool call.
@@ -51,7 +50,7 @@ def refusal(data, session_name, env=os.environ):
         return None
     tool_input = data.get("tool_input")
     target = tool_input.get(PATH_KEYS[data["tool_name"]]) if isinstance(tool_input, dict) else None
-    if not target or MARK not in (session_name(data) or ""):
+    if not target or not context.is_watchdog_title(session_name(data) or ""):
         return None
     cwd = data.get("cwd") or os.getcwd()
     root, main = _roots(env.get("CLAUDE_PROJECT_DIR") or cwd)

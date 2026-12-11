@@ -32,22 +32,44 @@ class StartBase(FrontBase):
         return self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--json", *extra)
 
 
-# 1. one machine: "<project> (watchdog) #<id>"
+# 1. one machine: "watchdog (<project>:<machine>) #<id>", ALWAYS with the machine (owner 2026-12-11)
+ONE = ("## Machines\n\n| Machine | Checkout | Reach | Notes |\n|---|---|---|---|\n| slave | ~/x | ssh | |\n\n## Report\n")
+
+
 class TestOneMachine(StartBase):
-    def test_title_and_name(self):
-        r = self.start()
+    def test_title_and_name_with_the_machine_given(self):
+        r = self.start("--machine", "master")
         self.assertEqual(r.returncode, 0, r.stderr)
         d = json.loads(r.stdout)
-        self.assertRegex(d["name"], r"^proj \(watchdog\) #[0-9a-f]{8}$")
-        self.assertEqual(d["name"], f"proj (watchdog) #{d['session'][:8]}")
-        self.assertEqual(d["window_label"], f"watchdog #{d['session'][:8]}")
+        self.assertRegex(d["name"], r"^watchdog \(proj:master\) #[0-9a-f]{8}$")
+        self.assertEqual(d["name"], f"watchdog (proj:master) #{d['session'][:8]}")
+        self.assertEqual(d["window_label"], f"watchdog-master #{d['session'][:8]}")
+
+    def test_no_machine_and_none_listed_is_usage(self):  # the part has only a placeholder row
+        r = self.start()
+        self.assertEqual(r.returncode, 64)
+        self.assertIn("--machine", r.stderr)
+
+    def test_the_one_listed_machine_is_the_default(self):
+        text = self.part.read_text()
+        self.part.write_text(text[:text.index("## Machines")] + ONE)
+        d = json.loads(self.start().stdout)
+        self.assertEqual(d["name"], f"watchdog (proj:slave) #{d['session'][:8]}")
+
+    def test_the_machine_must_be_the_listed_one(self):
+        text = self.part.read_text()
+        self.part.write_text(text[:text.index("## Machines")] + ONE)
+        self.assertEqual(self.start("--machine", "master").returncode, 64)
+
+    def test_bad_machine_name_is_usage(self):
+        self.assertEqual(self.start("--machine", "a b").returncode, 64)
 
     def test_first_prompt_runs_the_project_part(self):
-        d = json.loads(self.start().stdout)
+        d = json.loads(self.start("--machine", "master").stdout)
         self.assertTrue(d["argv"][-1].startswith("Run .claude/docs/prompts/proj-watchdog.md."), d["argv"][-1])
 
     def test_prompt_file_wins(self):
-        d = json.loads(self.start("--prompt-file", "docs/x.md").stdout)
+        d = json.loads(self.start("--machine", "master", "--prompt-file", "docs/x.md").stdout)
         self.assertTrue(d["argv"][-1].startswith("Read docs/x.md first."), d["argv"][-1])
 
 
@@ -60,7 +82,7 @@ class TestTwoMachines(StartBase):
 
     def test_machine_title(self):
         d = json.loads(self.start("--machine", "master").stdout)
-        self.assertRegex(d["name"], r"^proj \(watchdog-master\) #[0-9a-f]{8}$")
+        self.assertRegex(d["name"], r"^watchdog \(proj:master\) #[0-9a-f]{8}$")
 
     def test_no_machine_is_usage(self):
         r = self.start()
@@ -76,17 +98,17 @@ class TestTwoMachines(StartBase):
 # 3. a live session of the title: refused
 class TestRefused(StartBase):
     def test_live_title_exit_2(self):
-        self.live("cccccccc-1111-2222-3333-444444444444", "proj (watchdog) #cccccccc")
-        r = self.start()
+        self.live("cccccccc-1111-2222-3333-444444444444", "watchdog (proj:master) #cccccccc")
+        r = self.start("--machine", "master")
         self.assertEqual((r.returncode, r.stdout), (2, ""))
         self.assertEqual(self.execs(), [])
 
     # 4. Fable only on the owner's word
     def test_fable_exit_4(self):
-        r = self.cli("start", "--model", "claude-fable-5-2", "--project-dir", str(self.proj), "--json")
+        r = self.cli("start", "--model", "claude-fable-5-2", "--project-dir", str(self.proj), "--json", "--machine", "master")
         self.assertEqual(r.returncode, 4)
         r = self.cli("start", "--model", "claude-fable-5-2", "--project-dir", str(self.proj), "--json",
-                     "--owner-said-fable")
+                     "--machine", "master", "--owner-said-fable")
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -99,7 +121,7 @@ class TestDryRunNeverActs(StartBase):
         stub.chmod(0o755)
         for fe in ("rex", "desktop", "terminal"):
             r = self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--frontend", fe,
-                         "--dry-run", claudecode="1")
+                         "--machine", "master", "--dry-run", claudecode="1")
             self.assertEqual(r.returncode, 0, f"{fe}: {r.stderr}")
             self.assertIn("claude --session-id", r.stdout, fe)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
@@ -115,12 +137,12 @@ class TestProjectFromCwd(StartBase):
         subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
         (self.projects / context.project_slug(str(self.root))).mkdir(parents=True, exist_ok=True)
         (self.proj / "sub").mkdir()
-        r = self.cli("start", "--model", "claude-opus-5-5", "--json", cwd=self.proj / "sub",
+        r = self.cli("start", "--model", "claude-opus-5-5", "--json", "--machine", "slave", cwd=self.proj / "sub",
                      extra={"CLAUDE_PROJECT_DIR": str(self.root / "elsewhere"), "PWD": str(self.proj / "sub")})
         self.assertEqual(r.returncode, 0, r.stderr)
         d = json.loads(r.stdout)
         self.assertEqual(Path(d["project_dir"]).resolve(), self.proj.resolve())
-        self.assertTrue(d["name"].startswith("proj (watchdog) #"), d["name"])
+        self.assertTrue(d["name"].startswith("watchdog (proj:slave) #"), d["name"])
 
 
 # Guard (owner, 2026-11-27): the watchdog form of start runs only in the git root of a project.
@@ -145,7 +167,8 @@ class TestGitRootGuard(StartBase):
     def test_the_git_root_is_accepted(self):
         import subprocess
         subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
-        r = self.cli("start", "--model", "claude-opus-5-5", "--json", cwd=self.proj, extra={"PWD": str(self.proj)})
+        r = self.cli("start", "--model", "claude-opus-5-5", "--json", "--machine", "master", cwd=self.proj,
+                     extra={"PWD": str(self.proj)})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(Path(json.loads(r.stdout)["project_dir"]).resolve(), self.proj.resolve())
 
@@ -167,7 +190,8 @@ class TestWorkSession(StartBase):
 # G2 3, 6: a watchdog keeps the successor text (retire waits for its `ready`)
 class TestWatchdogKeepsTheText(StartBase):
     def test_each_watchdog_title(self):
-        titles = ([], ["--title", "x (watchdog)"], ["--title", "x (watchdog-slave)"], ["--title", "x-watchdog"])
+        titles = (["--machine", "master"], ["--title", "x (watchdog)"], ["--title", "x (watchdog-slave)"],
+                  ["--title", "watchdog (x:master)"])
         for title in titles:
             with self.subTest(title=title):
                 r = self.start(*title, "--first-prompt", BRIEF)

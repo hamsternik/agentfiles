@@ -44,8 +44,9 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the latest session of T and its `claude --resume` line; refused while it still runs
   start    --model M [--machine NAME] [--title T] [--first-prompt TEXT | --prompt-file F] [--effort E]
            [--owner-said-fable] [FRONT-END]
-           a new watchdog: T = "<project> (watchdog)", or "(watchdog-<machine>)" when the project part lists 2+
-           machines; the session name is "T #<short id>"; first prompt: run the project part; refused while T runs.
+           a new watchdog: T = "watchdog (<project>:<master|slave>)", always with the machine; --machine may be left out
+           only when the project part lists exactly 1 machine; the session name is "T #<short id>"; first prompt: run
+           the project part; refused while T runs. Old titles "<project> (watchdog[-<machine>])" still count.
            a work session (a title without "watchdog"): only your prompt; with none it starts empty (not desktop)
   handoff  --title T --handoff-file F [--session ID] [--prompt-file F] [--effort E] [--owner-said-fable] [FRONT-END]
            the successor of the live session of T (same model) and the old session's pid
@@ -119,6 +120,8 @@ def window_label_for(title, session):
     """The window label of a watchdog: `<role> #<short id>`; the role is the text in the last ( ... ) of the title
     (the project name is left out: the front-end's session already has it), else the whole base title."""
     base = base_title(title).strip()
+    if context.WATCHDOG_NEW.fullmatch(base):  # new title: the role is `watchdog-<machine>`, no project name
+        return f"watchdog-{context.watchdog_machine(base)} #{session[:8]}"
     roles = [r.strip() for r in ROLE.findall(base) if r.strip()]
     return f"{roles[-1] if roles else base} #{session[:8]}"
 
@@ -351,8 +354,8 @@ def _tail(session):
 
 
 def is_watchdog(title):
-    """True for a watchdog title; retire takes only these."""
-    return "watchdog" in title
+    """True for a watchdog title (the one strict matcher of context.py); retire takes only these."""
+    return context.is_watchdog_title(title)
 
 
 def new_plan(title, model, first_prompt="", effort=None, session=None, successor=False):
@@ -455,18 +458,21 @@ def _first_prompt(a):
 
 
 def start_title(a):
-    """(title, error): --title, else "<project> (watchdog)", or "<project> (watchdog-<machine>)" when the project part
-    lists 2 or more machines (then --machine must name one of them)."""
+    """(title, error): --title, else "watchdog (<project>:<machine>)", always with the machine (owner 2026-12-11).
+    --machine is optional only when the project part lists exactly 1 machine; when it lists any, --machine must be one."""
     if a.title:
         return a.title, None
     name = Path(a.project_dir).name
     ms = project.machines(a.project_dir)
-    if len(ms) < 2:
-        return f"{name} (watchdog)", None
-    if a.machine not in ms:
+    machine = a.machine or (ms[0] if len(ms) == 1 else None)
+    if not machine:
         return None, (f"the project part lists {len(ms)} machines ({', '.join(ms)}): give --machine <one of them>"
-                      if not a.machine else f"--machine {a.machine}: not in the project part ({', '.join(ms)})")
-    return f"{name} (watchdog-{a.machine})", None
+                      if ms else "give --machine <master|slave>: the project part lists no machine")
+    if ms and machine not in ms:
+        return None, f"--machine {machine}: not in the project part ({', '.join(ms)})"
+    if not re.fullmatch(r"[a-z0-9-]+", machine) or not context.WATCHDOG_NEW.fullmatch(f"watchdog ({name}:{machine})"):
+        return None, f"--machine {machine}: use master or slave, and a project folder name of letters, digits, . _ -"
+    return f"watchdog ({name}:{machine})", None
 
 
 def _is_git_root(folder):
@@ -558,7 +564,7 @@ def cmd_retire(a):
         return _err(f"session {a.session} is not running", 2)
     name = target.get("name") or ""
     title = base_title(name)
-    if not title or name.startswith(("deprecated", "moved to")) or "watchdog" not in title or not matches(name, title):
+    if not title or name.startswith(("deprecated", "moved to")) or not is_watchdog(title) or not matches(name, title):
         return _err(f"session {a.session} has the name {name!r}: not a watchdog title", 2)
     if a.caller and a.caller == a.session:
         return _err("the caller cannot retire itself", 2)
@@ -890,8 +896,8 @@ def main(argv=None):
     p.add_argument("--effort")
     _frontend(p)
     p = add("start")
-    p.add_argument("--title", help="default: <project> (watchdog), or (watchdog-<machine>) for 2+ machines")
-    p.add_argument("--machine", help="this machine, when the project part lists 2 or more machines")
+    p.add_argument("--title", help="default: watchdog (<project>:<master|slave>)")
+    p.add_argument("--machine", help="master or slave; may be left out when the project part lists exactly 1 machine")
     p.add_argument("--model", required=True)
     g = p.add_mutually_exclusive_group()
     g.add_argument("--first-prompt")

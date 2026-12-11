@@ -1,7 +1,8 @@
 # Watchdog rules
 
-The full rule set of the ONE pinned watchdog session of a project (skill `watchdog`). Its name is "<project> (watchdog) #<short
-id>"; a project on 2 or more machines has one watchdog per machine, "<project> (watchdog-<machine>) #<short id>", and its project
+The full rule set of the ONE pinned watchdog session of a project (skill `watchdog`). Its name is "watchdog (<project>:<master|slave>)
+#<short id>", always with the machine; a project on 2 or more machines has one watchdog per machine. A watchdog started before
+2026-12-11 keeps its old name "<project> (watchdog[-<machine>]) #<short id>" until its next hand-off. The project
 part names the one writer of the decision queue (`watchdog.py start` makes the title). The rules apply in every project, also
 outside a folder whose own rules file has a watchdog section. The project part `.claude/docs/prompts/<project>-watchdog.md` adds the
 project facts (owned areas, sessions, status sources, machines, report). Read this file at the start and after each hand-off.

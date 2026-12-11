@@ -1,6 +1,6 @@
 ---
 name: watchdog
-description: The ONE pinned watchdog session of a project ("<project> (watchdog) #<id>", or "(watchdog-<machine>)" for a project on 2+ machines) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and retire a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the decision queue (add, list, decide, the 2 h default, close). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `watchdog queue default D<nn>`.
+description: The ONE pinned watchdog session of a project ("watchdog (<project>:<master|slave>) #<id>"; the old form "<project> (watchdog[-<machine>]) #<id>" stays until the next hand-off) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and retire a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the decision queue (add, list, decide, the 2 h default, close). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `watchdog queue default D<nn>`.
 ---
 
 # Watchdog
@@ -26,7 +26,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup` | one screen: the watchdog sessions, the open D-rows with age, git, the Inbox outbox |
 | `python3 $W queue next-id \| add \| list \| ref \| decide \| default \| close` | the decision queue (section D) |
-| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with "(watchdog" in its name edits only its own files (project memory, project part, queue, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The watchdog step adds it to each work project |
+| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, queue, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The watchdog step adds it to each work project |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project

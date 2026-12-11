@@ -104,13 +104,14 @@ class TestWhichSession(Base):
         self.assertPass(self.guard(self.payload(self.proj / "src/main.py")))
 
     def test_watchdog_with_no_bracket_passes(self):
-        for name in ("watchdog inline guard", "myproj-watchdog", "fix the watchdog (queue)"):
+        for name in ("watchdog inline guard", "myproj-watchdog", "fix the watchdog (queue)", "x (watchdog) y"):
             with self.subTest(name=name):
                 self.live(name)
                 self.assertPass(self.guard(self.payload(self.proj / "src/main.py")), name)
 
     def test_each_watchdog_form_is_guarded(self):
-        for name in ("myproj (watchdog)", "myproj (watchdog-master) #1a2b3c4d", "myproj (watchdog-slave)"):
+        for name in ("myproj (watchdog)", "myproj (watchdog-master) #1a2b3c4d", "myproj (watchdog-slave)",
+                     "watchdog (myproj:master) #1a2b3c4d", "watchdog (myproj:slave)"):
             with self.subTest(name=name):
                 self.live(name)
                 self.assertRefused(self.guard(self.payload(self.proj / "src/main.py")), name)

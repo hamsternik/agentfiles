@@ -45,6 +45,25 @@ def project_slug(cwd):
     return re.sub(r"[^A-Za-z0-9-]", "-", str(cwd))
 
 
+# The one strict watchdog title matcher (owner 2026-12-11). New: `watchdog (<project>:<master|slave>) #<8 hex>`.
+# Old strict forms stay until the running watchdogs hand off: `<project> (watchdog) #<id>`, `<project> (watchdog-<machine>) #<id>`.
+WATCHDOG_NEW = re.compile(r"watchdog \((?P<project>[A-Za-z0-9._-]+):(?P<machine>master|slave)\)( #[0-9a-f]{8})?")
+WATCHDOG_OLD = re.compile(r".+ \(watchdog(-(?P<machine>[a-z0-9-]+))?\)( #[0-9a-f]{8})?")
+
+
+def is_watchdog_title(title):
+    """True for a watchdog title or session name (with or without the ` #<id>`), new or old strict form."""
+    return isinstance(title, str) and bool(WATCHDOG_NEW.fullmatch(title) or WATCHDOG_OLD.fullmatch(title))
+
+
+def watchdog_machine(title):
+    """The machine in a watchdog title (`master`, `slave`, an old `<machine>`), else None."""
+    if not isinstance(title, str):
+        return None
+    m = WATCHDOG_NEW.fullmatch(title) or WATCHDOG_OLD.fullmatch(title)
+    return m.group("machine") if m else None
+
+
 def _safe_id(session):
     return bool(session) and re.fullmatch(r"[A-Za-z0-9_-]+", str(session)) is not None
 
