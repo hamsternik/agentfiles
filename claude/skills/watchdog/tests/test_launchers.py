@@ -155,6 +155,21 @@ class TestNames(Base):
 class TestOldWindowLabel(unittest.TestCase):
     SID = "b7e63c93-6629-4a87-a274-8760e70bb5f0"
 
+    def test_new_title_label(self):  # owner 2026-12-11: the window label is the full new title + short id
+        title = "watchdog (agentfiles:master) #b7e63c93"
+        for label in ("watchdog (agentfiles:master) #b7e63c93", "watchdog-master #b7e63c93",
+                      "watchdog-master-b7e63c93"):
+            self.assertTrue(wd.old_window_label(label, title, self.SID), label)
+        for label in ("watchdog (agentfiles:master) #aaaaaaaa", "watchdog (agentfiles:slave) #b7e63c93",
+                      "archived-watchdog (agentfiles:master) #b7e63c93", "watchdog (agentfiles:master)"):
+            self.assertFalse(wd.old_window_label(label, title, self.SID), label)
+
+    def test_old_title_accepts_a_new_title_label_with_the_same_id(self):  # the master watchdog window itself
+        title = "agentfiles (watchdog-master) #b7e63c93"
+        self.assertTrue(wd.old_window_label("watchdog (agentfiles:master) #b7e63c93", title, self.SID))
+        self.assertFalse(wd.old_window_label("watchdog (agentfiles:master) #aaaaaaaa", title, self.SID))
+        self.assertFalse(wd.old_window_label("archived-watchdog (agentfiles:master) #b7e63c93", title, self.SID))
+
     def test_old_window_label(self):  # D1
         title = "proj (watchdog-master) #b7e63c93"
         for label in ("watchdog-master #b7e63c93", "watchdog-master-b7e63c93"):

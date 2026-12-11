@@ -460,8 +460,10 @@ class TestReadyRetire(Base):
 
     def test_window_label_of_the_new_title(self):
         sid = "dd18597a-0000-4000-8000-000000000001"
-        self.assertEqual(wd.window_label_for("watchdog (agentfiles:master)", sid), "watchdog-master #dd18597a")
-        self.assertEqual(wd.window_label_for("watchdog (agentfiles:slave) #dd18597a", sid), "watchdog-slave #dd18597a")
+        self.assertEqual(wd.window_label_for("watchdog (agentfiles:master)", sid),
+                         "watchdog (agentfiles:master) #dd18597a")
+        self.assertEqual(wd.window_label_for("watchdog (agentfiles:slave) #dd18597a", sid),
+                         "watchdog (agentfiles:slave) #dd18597a")
         self.assertEqual(wd.window_label_for("proj (watchdog-master)", sid), "watchdog-master #dd18597a")  # old: as before
 
     def test_plan(self):

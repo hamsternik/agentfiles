@@ -43,7 +43,7 @@ class TestOneMachine(StartBase):
         d = json.loads(r.stdout)
         self.assertRegex(d["name"], r"^watchdog \(proj:master\) #[0-9a-f]{8}$")
         self.assertEqual(d["name"], f"watchdog (proj:master) #{d['session'][:8]}")
-        self.assertEqual(d["window_label"], f"watchdog-master #{d['session'][:8]}")
+        self.assertEqual(d["window_label"], f"watchdog (proj:master) #{d['session'][:8]}")
 
     def test_no_machine_and_none_listed_is_usage(self):  # the part has only a placeholder row
         r = self.start()

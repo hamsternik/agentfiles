@@ -81,7 +81,7 @@ FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
   plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
   label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
-  something renamed it. --rex S (label or id) overrides it. The window label is always `<role> #<short id>`, the role from the title: no --label option.
+  something renamed it. --rex S (label or id) overrides it. The window label is `watchdog (<project>:<machine>) #<short id>` (an old title: `<role> #<short id>`): no --label option.
 Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the project above the cwd), --json.
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
@@ -117,22 +117,29 @@ ROLE = re.compile(r"\(([^()]*)\)")
 
 
 def window_label_for(title, session):
-    """The window label of a watchdog: `<role> #<short id>`; the role is the text in the last ( ... ) of the title
-    (the project name is left out: the front-end's session already has it), else the whole base title."""
+    """The window label of a watchdog. New title `watchdog (<project>:<machine>)`: the full title + ` #<short id>`.
+    Old title: `<role> #<short id>`; the role is the text in the last ( ... ) of the title (the project name is left
+    out: the front-end's session already has it), else the whole base title."""
     base = base_title(title).strip()
-    if context.WATCHDOG_NEW.fullmatch(base):  # new title: the role is `watchdog-<machine>`, no project name
-        return f"watchdog-{context.watchdog_machine(base)} #{session[:8]}"
+    if context.WATCHDOG_NEW.fullmatch(base):
+        return f"{base} #{session[:8]}"
     roles = [r.strip() for r in ROLE.findall(base) if r.strip()]
     return f"{roles[-1] if roles else base} #{session[:8]}"
 
 
 def old_window_label(label, title, session):
     """True when a window label belongs to this session: the label of window_label_for, or the old style
-    `<label>-<short id>` (before 2026-11-26). An `archived-...` label never matches."""
+    `<label>-<short id>` (before 2026-11-26), or a new-title label (`watchdog (<project>:<machine>) #<short id>`)
+    with the same short id, when the session title is old-format. An `archived-...` label never matches."""
     label = label or ""
     if label.startswith("archived-"):
         return False
-    return label == window_label_for(title, session) or label.endswith(f"-{session[:8]}")
+    short = session[:8]
+    new_title = bool(context.WATCHDOG_NEW.fullmatch(base_title(title).strip()))
+    new_style = (not new_title) and label.endswith(f" #{short}") and bool(context.WATCHDOG_NEW.fullmatch(label))
+    machine = context.watchdog_machine(base_title(title).strip())  # the label before 2026-12-11: watchdog-<machine> #id
+    previous = bool(machine) and label == f"watchdog-{machine} #{short}"
+    return label == window_label_for(title, session) or label.endswith(f"-{short}") or new_style or previous
 
 
 # ---- places --------------------------------------------------------------------------------------------------------
