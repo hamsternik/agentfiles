@@ -1,10 +1,14 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S PATH=${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
 """watchdog.py — the session logic of a project watchdog (skill watchdog; was in handoff-session-context, CLI v2).
 
 Reads the transcripts (~/.claude/projects/<slug>/), the live sessions (~/.claude/sessions/<pid>.json) and the context
 size (context.py). It decides; it knows no front-end. `--frontend rex` hands the decision to a launcher
 (launchers/), which starts, types and renames; the default front-end, terminal, only prints.
-Run `watchdog.py help` for the subcommands. Standard library only; writes the READY marker files, the queue, the
+Run `watchdog.py help` for the subcommands. Standard library only; writes the READY marker files, the
 init files and (guard --install) one settings file.
 
 Names: fixed title T; a session's name is `T #<first 8 hex of its id>` (old sessions: plain T).
@@ -29,9 +33,6 @@ sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "script
 import context  # noqa: E402
 import guard  # noqa: E402
 import project  # noqa: E402
-# the decision queue tool (agentfiles tools/dqueue): $DQUEUE_HOME, else next to this skill in the clone
-sys.path.insert(0, os.environ.get("DQUEUE_HOME") or str(_HERE.parents[3] / "tools" / "dqueue"))
-import dqueue  # noqa: E402
 
 LIVE_SECONDS = 120
 SKILL_SCRIPTS = Path(os.path.abspath(__file__)).parent  # keeps the project link path when called through it
@@ -44,8 +45,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the latest session of T and its `claude --resume` line; refused while it still runs
   start    --model M [--machine NAME] [--title T] [--first-prompt TEXT | --prompt-file F] [--effort E]
            [--owner-said-fable] [FRONT-END]
-           a new watchdog: T = "watchdog (<project>:<master|slave>)", always with the machine; --machine may be left out
-           only when the project part lists exactly 1 machine; the session name is "T #<short id>"; first prompt: run
+           a new watchdog: T = "watchdog (<project>:<master|slave>)", always with the machine; --machine (master or
+           slave) wins over the hostname rule (a hostname with "agent" or "masterslave" is the slave); the session name is "T #<short id>"; first prompt: run
            the project part; refused while T runs. Old titles "<project> (watchdog[-<machine>])" still count.
            a work session (a title without "watchdog"): only your prompt; with none it starts empty (not desktop)
   handoff  --title T --handoff-file F [--session ID] [--prompt-file F] [--effort E] [--owner-said-fable] [FRONT-END]
@@ -56,22 +57,16 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            check that the old session may be retired; print what to type; --verify: is it retired?
            with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>
   init     [--local]
-           the project part and the decision queue from the templates (never overwrites); --local: git-exclude both
+           the project part from the template (never overwrites); --local: git-exclude it.
+           The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
   public   public, private or unknown (gh repo view)
-  queue next-id | add --title TITLE --item TEXT --default TEXT [--scope S] [--owner O] | list [--all] [--json]
-        | ref D<nn>... | decide D<nn> ANSWER | default D<nn> | close
-           the decision queue (path: "Queue file:" in the project part, else .claude/docs/decisions/queue.md).
-           add: a new open row + one Inbox item (af inbox), and the 2 h wake-up line; TITLE: at most 8 words,
-           no "|", no "**", no line break; list: "D<nn> (title)  status  age"; ref: "D80 (title), D84 (title)"
-           for a message, from both tables (exit 1 for an unknown id); default: only an open row
-           2 h old or more whose default does not start with "none"; close: rows done > 7 days go to "Closed"
-  whatsup  one screen: the watchdog sessions of the project, the open D-rows with age, the git state (commits not
-           pushed, changed files), the Inbox outbox; the skill adds the Inbox items (ArtifactData)
+  whatsup  one screen: the watchdog sessions of the project, the git state (commits not pushed, changed files), the
+           Inbox outbox; the skill adds the Inbox items (ArtifactData) and the open decisions (`dqueue list`)
   guard    [--install --settings F]
            the PreToolUse hook (its JSON on stdin): in a session with "(watchdog" in its name, Edit, Write and
-           NotebookEdit pass only on the project memory, the project part, the queue, *handoff* files and
+           NotebookEdit pass only on the project memory, the project part, *handoff* files and
            *-prompt-*.md; exit 2 = refused. A sub-agent and every other session pass, also after an error.
-           --install: add the hook to the settings file F once (backup first)
+           --install: add the hook to the settings file F once (backup first); an older guard command is replaced
   help     this text
 
 FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
@@ -466,17 +461,16 @@ def _first_prompt(a):
 
 def start_title(a):
     """(title, error): --title, else "watchdog (<project>:<machine>)", always with the machine (owner 2026-12-11).
-    --machine is optional only when the project part lists exactly 1 machine; when it lists any, --machine must be one."""
+    The machine: --machine, else the hostname rule (project.machine; owner 2026-11-10). No prose is read."""
     if a.title:
         return a.title, None
     name = Path(a.project_dir).name
-    ms = project.machines(a.project_dir)
-    machine = a.machine or (ms[0] if len(ms) == 1 else None)
-    if not machine:
-        return None, (f"the project part lists {len(ms)} machines ({', '.join(ms)}): give --machine <one of them>"
-                      if ms else "give --machine <master|slave>: the project part lists no machine")
-    if ms and machine not in ms:
-        return None, f"--machine {machine}: not in the project part ({', '.join(ms)})"
+    if a.machine and a.machine not in ("master", "slave"):
+        return None, f"--machine {a.machine}: use master or slave"
+    try:
+        machine = a.machine or project.machine()
+    except project.ProjectError as e:
+        return None, str(e)
     if not re.fullmatch(r"[a-z0-9-]+", machine) or not context.WATCHDOG_NEW.fullmatch(f"watchdog ({name}:{machine})"):
         return None, f"--machine {machine}: use master or slave, and a project folder name of letters, digits, . _ -"
     return f"watchdog ({name}:{machine})", None
@@ -590,7 +584,7 @@ def cmd_retire(a):
 
 
 def _git_project(a):
-    """The git root of --project-dir; else of the cwd; else of $CLAUDE_PROJECT_DIR (init, public, queue, whatsup,
+    """The git root of --project-dir; else of the cwd; else of $CLAUDE_PROJECT_DIR (init, public, whatsup,
     start). The cwd comes before $CLAUDE_PROJECT_DIR: a session may run the CLI for another repo."""
     if a.project_dir:
         return project.git_root(a.project_dir)
@@ -636,24 +630,13 @@ def _inbox(args):
     import subprocess
     af = _af()
     if not af:
-        print("watchdog.py: no Inbox on this machine (no af): the queue row is enough", file=sys.stderr)
+        print("watchdog.py: no Inbox on this machine (no af)", file=sys.stderr)
         return None
     r = subprocess.run([af, "inbox", *args], text=True, capture_output=True)
     if r.returncode:
         print(f"watchdog.py: af inbox {args[0]} failed ({r.returncode}): {r.stderr.strip()}", file=sys.stderr)
         return None
     return r.stdout.strip()
-
-
-def _answer(row, text):
-    m = dqueue.INBOX_ID.search(row.get("item", ""))
-    if m:
-        _inbox(["answer", m.group(1), text])
-
-
-def _row_line(r, now):
-    return (f"{r['id']}  {r.get('status', '')}  {dqueue.age_text(r, now)}  {r.get('item', '')}  "
-            f"(default: {r.get('default', '')})")
 
 
 def _git_out(proj, *args):
@@ -667,7 +650,7 @@ def _plural(n, word):
 
 
 def cmd_whatsup(a):
-    """One screen: the watchdog sessions, the open D-rows, the git state, the Inbox outbox."""
+    """One screen: the watchdog sessions, the git state, the Inbox outbox (the open decisions: `dqueue list`)."""
     proj = _git_project(a)
     now = _now()
     print(f"== {proj.name}  ({now:%Y-%m-%d %H:%M} UTC)")
@@ -676,19 +659,6 @@ def cmd_whatsup(a):
     for r in rows:
         live = f"pid {r['pid']} {r['status'] or ''}".strip() if r["pid"] else "not running"
         print(f"  {r['name']}  {live}  last {r['last']}  context {r['pct']} % ({r['level']})")
-    path = project.queue_path(proj)
-    if not path.is_file():
-        print(f"Queue: no queue ({path.relative_to(proj)})")
-    else:
-        try:
-            open_rows = [r for r in dqueue.Queue(path.read_text(errors="ignore")).rows() if r.get("status") == "open"]
-        except dqueue.QueueError as e:
-            open_rows = None
-            print(f"Queue: {e}")
-        if open_rows is not None:
-            print(f"Queue ({path.relative_to(proj)}): {_plural(len(open_rows), 'open row')}")
-            for r in open_rows:
-                print("  " + _row_line(r, now))
     branch = _git_out(proj, "rev-parse", "--abbrev-ref", "HEAD") or "?"
     ahead = _git_out(proj, "rev-list", "--count", "@{u}..HEAD")
     dirty = [x for x in (_git_out(proj, "status", "--porcelain") or "").splitlines() if x]
@@ -730,102 +700,6 @@ def cmd_guard(a):
         print(why, file=sys.stderr)
         return 2
     return 0
-
-
-def _write(path, q):
-    path.write_text(q.text())
-
-
-def _fresh_refusal(path):
-    """The reason when the local queue file is outdated (another machine pushed newer rows); a warning on stderr
-    when the check could not run (dqueue.write_refusal, plan decision 6)."""
-    why, warning = dqueue.write_refusal(str(path))
-    if warning:
-        print(f"watchdog.py: queue: {warning}", file=sys.stderr)
-    return why
-
-
-def cmd_queue(a):
-    proj = _git_project(a)
-    path = project.queue_path(proj)
-    if not path.is_file():
-        return _err(f"no queue file {path}: run `watchdog.py init`, or name it in the project part (Queue file:)", 1)
-    text = path.read_text(errors="ignore")
-    if a.qcmd == "next-id":
-        print(dqueue.next_id(text))
-        return 0
-    now = _now()
-    try:
-        q = dqueue.Queue(text)
-        if a.qcmd == "add":
-            why = dqueue.title_refusal(a.title)
-            if why:
-                return _err(f"--title: {why}", 64)
-            why = _fresh_refusal(path)
-            if why:
-                return _err(why, 2)
-            rid = dqueue.next_id(path.read_text(errors="ignore"))  # read again just before the write
-            item = dqueue.item_with_title(a.title, a.item)
-            iid = _inbox(["add", "--type", "decision", "--title", f"{a.title.strip()} — {a.item}", "--ref", rid,
-                          "--project", proj.name, "--default", a.default])
-            if iid:
-                item = f"{item} · Inbox {iid}"
-            q.add({"id": rid, "opened": now.strftime("%Y-%m-%d %H:%M UTC"), "item": item, "scope": a.scope or "",
-                   "default": a.default, "owner": a.owner, "status": "open"})
-            _write(path, q)
-            wake = now + datetime.timedelta(hours=dqueue.DEFAULT_AFTER_HOURS)
-            local = wake.astimezone()
-            prompt = f"watchdog queue default {rid}"
-            print(f"added {rid}" + (f" (Inbox {iid})" if iid else ""))
-            print(f'wake-up: ScheduleWakeup delaySeconds={dqueue.DEFAULT_AFTER_HOURS * 3600} prompt="{prompt}"')
-            print(f'fallback: CronCreate cron="{local.minute} {local.hour} {local.day} {local.month} *" '
-                  f'recurring=false prompt="{prompt}"')
-            return 0
-        if a.qcmd == "list":
-            rows = [r for r in q.rows() if a.all or r.get("status") == "open"]
-            if a.json:
-                print(json.dumps([{**{k: v for k, v in r.items() if not k.startswith("_")},
-                                   "title": dqueue.row_title(r)} for r in rows]))
-                return 0
-            for r in rows:
-                print(f"{r['id']} ({dqueue.row_title(r)})  {r.get('status', '')}  {dqueue.age_text(r, now)}")
-            return 0
-        if a.qcmd == "ref":  # every id is found before the one line is printed
-            print(", ".join([f"{i} ({dqueue.row_title(q.find(i))})" for i in a.ids]))
-            return 0
-        if a.qcmd in ("decide", "default", "close"):
-            why = _fresh_refusal(path)
-            if why:
-                return _err(why, 2)
-        if a.qcmd == "decide":
-            row = q.row(a.id)
-            if row.get("status") != "open":
-                return _err(f"{a.id} is not open ({row.get('status')})", 2)
-            q.set(a.id, "status", f"decided {now:%Y-%m-%d}: {a.answer}")
-            _write(path, q)
-            _answer(row, a.answer)
-            print(f"decided {a.id}")
-            return 0
-        if a.qcmd == "default":
-            row = q.row(a.id)
-            why = dqueue.default_refusal(row, now)
-            if why:
-                return _err(why, 2)
-            status = f"default taken {now:%Y-%m-%d %H:%M} UTC: {row['default']}"
-            q.set(a.id, "status", status)
-            _write(path, q)
-            _answer(row, status)
-            print(f"{a.id}: {status}")
-            return 0
-        if a.qcmd == "close":
-            moved = q.close(now)
-            if moved:
-                _write(path, q)
-            print("closed " + (", ".join(moved) if moved else "nothing"))
-            return 0
-    except dqueue.QueueError as e:
-        return _err(str(e), e.code)
-    return _err(f"unknown queue command {a.qcmd!r}", 64)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -904,7 +778,7 @@ def main(argv=None):
     _frontend(p)
     p = add("start")
     p.add_argument("--title", help="default: watchdog (<project>:<master|slave>)")
-    p.add_argument("--machine", help="master or slave; may be left out when the project part lists exactly 1 machine")
+    p.add_argument("--machine", help="master or slave; default: the hostname rule (project.machine)")
     p.add_argument("--model", required=True)
     g = p.add_mutually_exclusive_group()
     g.add_argument("--first-prompt")
@@ -928,38 +802,18 @@ def main(argv=None):
     p.add_argument("--verify", action="store_true")
     _frontend(p, retire=True)
     p = add("init")
-    p.add_argument("--local", action="store_true", help="hide the 2 files in the repo's git exclude file")
+    p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
     add("public")
     add("whatsup")
     p = add("guard")
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
     p.add_argument("--settings")
-    p = add("queue")
-    qs = p.add_subparsers(dest="qcmd", required=True)
-    qs.add_parser("next-id")
-    q = qs.add_parser("add")
-    q.add_argument("--title", required=True, help="the short name of the decision, at most 8 words")
-    q.add_argument("--item", required=True)
-    q.add_argument("--default", required=True, help='the decision after 2 h; "none: <why>" = never a default')
-    q.add_argument("--scope")
-    q.add_argument("--owner", default="owner")
-    q = qs.add_parser("list")
-    q.add_argument("--all", action="store_true")
-    q.add_argument("--json", action="store_true")
-    q = qs.add_parser("ref")
-    q.add_argument("ids", nargs="+", metavar="D<nn>")
-    q = qs.add_parser("decide")
-    q.add_argument("id")
-    q.add_argument("answer")
-    q = qs.add_parser("default")
-    q.add_argument("id")
-    qs.add_parser("close")
     a = ap.parse_args(argv)
     if a.cmd == "guard":
         return cmd_guard(a)
-    if a.cmd in ("init", "public", "queue", "whatsup"):
+    if a.cmd in ("init", "public", "whatsup"):
         try:
-            return {"init": cmd_init, "public": cmd_public, "queue": cmd_queue, "whatsup": cmd_whatsup}[a.cmd](a)
+            return {"init": cmd_init, "public": cmd_public, "whatsup": cmd_whatsup}[a.cmd](a)
         except project.ProjectError as e:
             return _err(str(e), 1)
     if a.cmd == "start" and not a.project_dir:  # a new session: the git root of the cwd, never a parent folder

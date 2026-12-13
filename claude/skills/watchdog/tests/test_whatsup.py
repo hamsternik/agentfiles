@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of `watchdog.py whatsup`: the watchdog sessions, the open D-rows, the git state, the Inbox outbox.
+"""Tests of `watchdog.py whatsup`: the watchdog sessions, the git state, the Inbox outbox. No decision queue: the
+agent runs `dqueue list` itself (spec D2, B12).
 Use case 24 of docs/local/PLAN-watchdog-skill.md."""
 import subprocess
 import sys
@@ -8,19 +9,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_frontends import FrontBase  # noqa: E402
-
-QUEUE = """| id | opened | item | scope | default if no answer | owner | status |
-|---|---|---|---|---|---|---|
-| D01 | 2026-11-26 08:00 UTC | first open | a | A | owner | open |
-| D02 | 2026-11-26 10:00 UTC | second open | b | B | owner | open |
-| D03 | 2026-11-25 10:00 UTC | done | c | C | owner | decided 2026-11-25: C |
-
-## Closed
-
-| id | ref | opened | item | status |
-|---|---|---|---|---|
-"""
-
 
 def git(*args):
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
@@ -42,11 +30,7 @@ class TestWhatsup(FrontBase):
         self.af.write_text("#!/bin/sh\nprintf 'role=master\\nurl=u\\noutbox=2\\noutbox_oldest=-\\nsending=0\\n'\n")
         self.af.chmod(0o755)
 
-    def whatsup(self, queue=True):
-        if queue:
-            q = self.proj / ".claude/docs/decisions/queue.md"
-            q.parent.mkdir(parents=True, exist_ok=True)
-            q.write_text(QUEUE)
+    def whatsup(self):
         return self.cli("whatsup", "--project-dir", str(self.proj),
                         extra={"WATCHDOG_AF": str(self.af), "WATCHDOG_NOW": "2026-11-26T12:00:00Z"})
 
@@ -56,17 +40,19 @@ class TestWhatsup(FrontBase):
         out = r.stdout
         self.assertIn("proj (watchdog-master) #aaaaaaaa", out)      # the sessions
         self.assertIn("not running", out)
-        self.assertIn("D01  open  4 h  first open", out)             # the open rows, with age
-        self.assertIn("D02  open  2 h  second open", out)
-        self.assertNotIn("D03", out)
+        self.assertNotIn("Queue", out)                               # no queue part (dqueue list)
         self.assertIn("1 commit not pushed", out)                    # git
-        self.assertIn("2 files changed", out)                     # dirty.txt and the untracked .claude/
+        self.assertIn("1 file changed", out)                         # dirty.txt
         self.assertIn("Inbox: 2 changes wait in the outbox", out)    # the Inbox
 
-    def test_no_queue_is_one_line_exit_0(self):
-        r = self.whatsup(queue=False)
+    def test_a_queue_file_is_not_read(self):
+        q = self.proj / ".claude/docs/decisions/queue.md"
+        q.parent.mkdir(parents=True)
+        q.write_text("| id | opened | item | scope | default if no answer | owner | status |\n|---|---|---|---|---|---|---|\n"
+                     "| D01 | 2026-11-26 08:00 UTC | first open | a | A | owner | open |\n")
+        r = self.whatsup()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("no queue", r.stdout)
+        self.assertNotIn("D01", r.stdout)
 
 
 if __name__ == "__main__":

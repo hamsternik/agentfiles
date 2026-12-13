@@ -1,19 +1,19 @@
-"""The project side of a watchdog: the git root, the project part, the queue path, the machines, init and public.
+"""The project side of a watchdog: the git root, the project part, the machine role, init and public.
 
 The project part is `.claude/docs/prompts/<project>-watchdog.md` (older projects: `docs/prompts/<project>-watchdog.md`).
-It may name the queue file in a line ``Queue file: `<path>` `` (else `.claude/docs/decisions/queue.md`, or the older
-`docs/decisions/queue.md` when only that one exists) and lists the
-machines in its "## Machines" table. Standard library only; no CLI (watchdog.py is the one entry point).
+It is a prompt for the session: no code reads data from its prose. The machine role comes from the hostname (`machine`).
+The decision queue is not a watchdog file: the `dqueue` CLI owns it (agentfiles tools/dqueue).
+Standard library only; no CLI (watchdog.py is the one entry point).
 """
 import datetime
-import re
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
-DEFAULT_QUEUE = ".claude/docs/decisions/queue.md"
-QUEUE_LINE = re.compile(r"^Queue file: `([^`]+)`", re.M)
+# The owner's rule (2026-11-10): a hostname that contains one of these words (any case) is the slave; else the master.
+SLAVE_WORDS = ("masterslave", "agent")
 
 
 class ProjectError(RuntimeError):
@@ -55,41 +55,23 @@ def part_path(project_dir):
     return old if not new.exists() and old.exists() else new
 
 
-def _part_text(project_dir):
-    p = part_path(project_dir)
-    return p.read_text(errors="ignore") if p.exists() else ""
+def hostname(env=os.environ):
+    """The LocalHostName of this Mac; $WATCHDOG_HOSTNAME sets it (tests). Empty when it cannot be read."""
+    if "WATCHDOG_HOSTNAME" in env:
+        return env["WATCHDOG_HOSTNAME"].strip()
+    try:
+        r = subprocess.run(["scutil", "--get", "LocalHostName"], text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
-OLD_QUEUE = "docs/decisions/queue.md"
-
-
-def queue_path(project_dir):
-    """The "Queue file:" line of the project part; else the default; else (an older project) docs/decisions/queue.md
-    when only that file exists."""
-    d = Path(project_dir)
-    m = QUEUE_LINE.search(_part_text(project_dir))
-    if m:
-        return d / m.group(1)
-    if not (d / DEFAULT_QUEUE).exists() and (d / OLD_QUEUE).exists():
-        return d / OLD_QUEUE
-    return d / DEFAULT_QUEUE
-
-
-def machines(project_dir):
-    """The machine names in the "## Machines" table of the project part (placeholders like <master> left out; a cell
-    "MM (master)" gives "master")."""
-    text = _part_text(project_dir)
-    m = re.search(r"^## Machines\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    out = []
-    for line in (m.group(1) if m else "").splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
-        if not cells or not cells[0] or cells[0].startswith("<") or set(cells[0]) <= set("-: "):
-            continue
-        if cells[0].lower() == "machine":
-            continue
-        m = re.search(r"\(([^()]+)\)\s*$", cells[0])  # "MM (master)" names the machine "master"
-        out.append(m.group(1).strip() if m else cells[0])
-    return out
+def machine(env=os.environ):
+    """master or slave, from the hostname (SLAVE_WORDS). ProjectError when there is no hostname."""
+    name = hostname(env)
+    if not name:
+        raise ProjectError("cannot read the hostname (scutil --get LocalHostName): give --machine master or slave")
+    return "slave" if any(w in name.lower() for w in SLAVE_WORDS) else "master"
 
 
 def _render(src, dst, name):
@@ -122,14 +104,14 @@ def exclude(project_dir, paths):
 
 
 def init(project_dir, local=False):
-    """Write the project part and the queue from the templates (never overwrite). local: hide both from git."""
+    """Write the project part from the template (never overwrite). local: hide it from git.
+    The decision queue: `dqueue init` (not a watchdog file)."""
     d = Path(project_dir)
     name = name_of(d)
     part = d / ".claude/docs/prompts" / f"{name}-watchdog.md"
-    queue = d / DEFAULT_QUEUE
-    lines = [_render(TEMPLATES / "project-watchdog.md", part, name), _render(TEMPLATES / "queue.md", queue, name)]
+    lines = [_render(TEMPLATES / "project-watchdog.md", part, name)]
     if local:
-        added = exclude(d, ["/" + str(p.relative_to(d)) for p in (part, queue)])
+        added = exclude(d, ["/" + str(part.relative_to(d))])
         lines += [f"excluded {p}" for p in added]
     return lines
 

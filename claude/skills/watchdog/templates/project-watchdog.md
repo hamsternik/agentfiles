@@ -49,10 +49,12 @@ You are the one watchdog of {{PROJECT}}: the owner's inbox and router (rules.md,
 
 ## Decisions
 
-Queue file: `.claude/docs/decisions/queue.md` (next id: `python3 ~/.claude/skills/watchdog/scripts/watchdog.py queue next-id`).
+Queue: skill `dqueue` (`dqueue list`; it finds the file from `.dqueue.toml`; `dqueue init --local-only --file <path>` once per clone).
 Inbox: skill `triage-inbox`, `project: "{{PROJECT}}"`, `type: decision`, `links.ref` = the D-id.
 
 ## Machines
+
+Notes for the session only: the watchdog CLI takes the machine from the hostname (a name with "agent" is the slave).
 
 | Machine | Checkout | How to reach it from the other one | Notes |
 |---|---|---|---|

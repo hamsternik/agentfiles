@@ -1,6 +1,6 @@
 ---
 name: watchdog
-description: The ONE pinned watchdog session of a project ("watchdog (<project>:<master|slave>) #<id>"; the old form "<project> (watchdog[-<machine>]) #<id>" stays until the next hand-off) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and retire a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the decision queue (add, list, decide, the 2 h default, close). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `watchdog queue default D<nn>`.
+description: The ONE pinned watchdog session of a project ("watchdog (<project>:<master|slave>) #<id>"; the old form "<project> (watchdog[-<machine>]) #<id>" stays until the next hand-off) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and retire a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the owner's decisions through the decision queue (skill `dqueue`, with the Inbox item and the 2 h wake-up). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `dqueue default D<nn>`.
 ---
 
 # Watchdog
@@ -16,17 +16,16 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 
 | Command | Does |
 |---|---|
-| `python3 $W init [--local]` | the project part and the queue from the templates; never overwrites. `--local`: hide both in the git exclude file (a repo the owner does not own) |
+| `python3 $W init [--local]` | the project part from the template; never overwrites. `--local`: hide it in the git exclude file (a repo the owner does not own). The queue: `dqueue init` (section D) |
 | `python3 $W public` | `public`, `private` or `unknown`: in a public repo the project part holds session titles and ids only |
-| `python3 $W start --model M [--machine NAME] [--title T] [--first-prompt TEXT \| --prompt-file F] [FRONT-END]` | a new watchdog (or, with `--title`, a work session: it gets only your prompt, or starts empty). Refused while the title runs; Fable only with `--owner-said-fable` on the owner's word |
+| `python3 $W start --model M [--machine master\|slave] [--title T] [--first-prompt TEXT \| --prompt-file F] [FRONT-END]` | a new watchdog (or, with `--title`, a work session: it gets only your prompt, or starts empty). Refused while the title runs; Fable only with `--owner-said-fable` on the owner's word. The machine: `--machine`, else the hostname (a name with "agent" or "masterslave" is the slave) |
 | `python3 $W status [--title T]` | the sessions of a title (or of every watchdog title): id, pid, name, context %, last activity |
 | `python3 $W handoff --title T --handoff-file F --session ID [FRONT-END]` | the successor of a live session, same model (skill `handoff-session-context`) |
 | `python3 $W ready --session ID` | a successor marks itself ready |
 | `python3 $W retire --session OLD --caller NEW [FRONT-END] [--yes]` | retire the old session after its successor is ready |
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
-| `python3 $W whatsup` | one screen: the watchdog sessions, the open D-rows with age, git, the Inbox outbox |
-| `python3 $W queue next-id \| add \| list \| ref \| decide \| default \| close` | the decision queue (section D) |
-| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, queue, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The watchdog step adds it to each work project |
+| `python3 $W whatsup` | one screen: the watchdog sessions, git, the Inbox outbox (the open decisions: `dqueue list`) |
+| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
@@ -41,13 +40,13 @@ Run in a session whose folder is the project, on the machine where the watchdog 
    new project part.
 2. **Interview.** Use `AskUserQuestion` only when this session is not a watchdog; a watchdog asks in chat (rules.md, rule 3). Ask
    only what is still open: owned areas; the sessions table; status sources; the machines (2 or more: one watchdog per machine,
-   and which one writes the queue); the queue path (default `.claude/docs/decisions/queue.md`); a report; the model (default
+   and which one writes the queue); the queue path (`dqueue init`, section D); a report; the model (default
    Opus; Fable only on the owner's word); does the owner own the repo (if not: `init --local`).
-3. **Write the project part.** `python3 $W init [--local]`, then fill each section with Edit. A project with its own queue file
-   names it in the line ``Queue file: `<path>` ``. `python3 $W public`: if `public`, write session titles and ids only (no
+3. **Write the project part.** `python3 $W init [--local]`, then fill each section with Edit. The queue: `dqueue init --local-only
+   --file <path>` once in each clone (section D). `python3 $W public`: if `public`, write session titles and ids only (no
    employer, client or work names, no hostnames, no IPs, no emails). Show the owner the text and wait for his approval.
-4. **Commit** the two files only on the owner's word (never with `--local`); push only on the owner's word.
-5. **Start.** In Rex: `python3 $W start --model <m> [--machine <this machine>] --frontend rex`. In the Desktop app:
+4. **Commit** the project part only on the owner's word (never with `--local`); push only on the owner's word.
+5. **Start.** In Rex: `python3 $W start --model <m> --frontend rex` (the machine comes from the hostname; `--machine` overrides it). In the Desktop app:
    `python3 $W start --model <m> [--machine …] --frontend desktop`, then call `mcp__ccd_session__start_session` with the printed
    `title`, `cwd`, `model`, `prompt`, `use_worktree: false`, `context: "fresh"` and `initiation: "user_asked"`; at once
    `mcp__ccd_session_mgmt__detach_session` with the new id (the watchdog is a top-level session, not nested under this one);
@@ -74,26 +73,29 @@ successor retires this session (`$W retire`).
 
 ## D. Decision queue
 
-Rules 3 and 4 of `rules.md`. The path comes from the project part (``Queue file: `<path>` ``), else
-`.claude/docs/decisions/queue.md`, else (an older project) `docs/decisions/queue.md` when only that file exists.
-- `python3 $W queue add --title "<at most 8 words>" --item "<question>" --default "<recommended decision>" [--scope S]`: the
-  next id, an `open` row whose item starts `**<title>** — `, one Inbox item, and the wake-up line. Set that wake-up:
-  `ScheduleWakeup` when it is in your tool list (it works outside `/loop`; checked 2026-11-26), else the printed `CronCreate`
-  one-shot line. For a deletion, a plan or spec, a rule text, a commit or push, or a write to a shared or external system:
-  `--default "none: <why>"`.
-- `python3 $W queue list [--all] [--json]`: the open rows as `D<nn> (<title>)  <status>  <age>`; `--json` has the title and
-  the full item.
-- `python3 $W queue ref D<nn> …`: the form for a message, `D80 (<title>), D84 (<title>)`, from the main and the Closed table.
-  An older row with no title prefix gets its title from the start of its item.
-- `python3 $W queue decide D<nn> "<answer>"`: the owner's answer into the row and the Inbox item.
-- `python3 $W queue default D<nn>`: at the wake-up; it refuses when the row may not take its default.
-- `python3 $W queue close`: the rows done more than 7 days ago go to "Closed".
-- The file logic is the dqueue tool (agentfiles `tools/dqueue/README.md`). Before each write (add, decide, default, close)
-  it checks the upstream copy: a local file that another machine made outdated is not written (exit 2); pull first.
+Rules 3 and 4 of `rules.md`. The queue file belongs to the skill `dqueue` and its CLI, not to this skill: read and change it
+only with `dqueue` (the guard refuses Edit and Write on it). `dqueue` finds the file from `.dqueue.toml` at the git root;
+if it stops with `no .dqueue.toml`, run `dqueue init --local-only --file <queue path>`. Exit codes: 0 ok, 1 not found, 2 refused, 64 usage.
+`A=~/.claude/inbox/af` (the Inbox, skill `triage-inbox`); with no Inbox on this machine, the queue row is enough.
+
+- **Ask the owner:** (1) `D=$(dqueue next-id)`. (2) `I=$($A inbox add --type decision --title "<title> — <question>" --ref $D
+  --project <project> --default "<recommended decision>")`. (3) `dqueue add --title "<at most 8 words>" --item "<question> · Inbox $I"
+  --default "<recommended decision>" [--scope S]`; it prints `added D<nn>` (the same id as `$D`). (4) The wake-up for 2 h later:
+  `ScheduleWakeup` with `delaySeconds=7200` and prompt `dqueue default D<nn>` when it is in your tool list (it works outside
+  `/loop`; checked 2026-11-26), else a one-shot `CronCreate` at that local time. For a deletion, a plan or spec, a rule text,
+  a commit or push, or a write to a shared or external system: `--default "none: <why>"` (no wake-up needed).
+- **The owner answers:** `dqueue decide D<nn> "<answer>"`, then `$A inbox answer <I-id from the item> "<answer>"`.
+- **The wake-up:** `dqueue default D<nn>`; it refuses (exit 2) when the row may not take its default. Then
+  `$A inbox answer <I-id> "<the status line it printed>"`, and tell the owner in one line.
+- `dqueue list [--all] [--json]`: the open rows as `D<nn> (<title>)  <status>  <age>`. `dqueue --fresh list`: the newest copy.
+- `dqueue ref D<nn> …`: the form for a message, `D80 (<title>), D84 (<title>)`.
+- `dqueue close`: the rows done more than 7 days ago go to "Closed".
+- Before each write `dqueue` checks the upstream copy: a local file that another machine made outdated is not written
+  (exit 2); pull first. Reference: skill `dqueue` and agentfiles `tools/dqueue/README.md`.
 
 ## E. What's up
 
-`python3 $W whatsup`, then the Inbox items of the project (skill `triage-inbox`, the Inbox view). Answer first; name what you
+`python3 $W whatsup`, then `dqueue list` (the open decisions), then the Inbox items of the project (skill `triage-inbox`, the Inbox view). Answer first; name what you
 did not check (rules.md, rule 5).
 
 ## Not in this skill

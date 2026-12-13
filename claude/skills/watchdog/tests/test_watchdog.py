@@ -59,7 +59,8 @@ class Base(unittest.TestCase):
                         f"'cwd': os.getcwd()}}) + '\\n')\n")
         fake.chmod(0o755)
         self.env = {"HANDOFF_PROJECTS_DIR": str(self.projects), "HANDOFF_SESSIONS_DIR": str(self.sessions),
-                    "HANDOFF_CACHE_DIR": str(self.cache), "PATH": f"{self.bin}:{os.environ['PATH']}"}
+                    "HANDOFF_CACHE_DIR": str(self.cache), "PATH": f"{self.bin}:{os.environ['PATH']}",
+                    "WATCHDOG_HOSTNAME": "test-mac"}  # the machine role is master on every machine that runs the tests
         self._old_env = {k: os.environ.get(k) for k in list(self.env) + ["HANDOFF_WINDOW_TOKENS",
                                                                           "CLAUDE_CODE_MAX_CONTEXT_TOKENS"]}
         os.environ.update(self.env)

@@ -1,7 +1,8 @@
 """The guard of a watchdog: a PreToolUse hook, so a watchdog session does no file work inline (rules.md, rule 1).
 
 In a session whose name is a watchdog title (context.is_watchdog_title), Edit, Write and NotebookEdit pass only on the watchdog's own files: the
-project memory, the project part, the decision queue, hand-off files and route prompt files. A sub-agent passes: it
+project memory, the project part, hand-off files and route prompt files. Not the decision queue: a watchdog changes it
+only with the `dqueue` CLI (Bash). A sub-agent passes: it
 does routed work. Bash and MCP file tools are not checked. Standard library only; no CLI (watchdog.py is the one entry
 point).
 """
@@ -16,13 +17,15 @@ import project
 
 PATH_KEYS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 MATCHER = "|".join(PATH_KEYS)
-# A missing script must not block: python3 exits 2 for a file it cannot open, and 2 refuses the tool call.
-HOOK_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || python3 "$f" guard'
+# A missing script must not block (exit 2 refuses the tool call). The uv shebang of watchdog.py picks the Python and
+# finds uv with a short PATH.
+HOOK_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" guard'
 PROMPT_DIRS = (".claude/docs/prompts", "docs/prompts")  # where a project part lives
 
 REFUSAL = """watchdog guard: {path} is not a file of the watchdog. A watchdog does no file work inline (rules.md, rule 1).
 route it: sub-agent or `watchdog.py start --title "<title>" --model <m> --first-prompt "<task>" --frontend rex`
-A watchdog writes only: the project memory, <project>-watchdog*.md, the queue, *handoff* files, *-prompt-*.md."""
+A watchdog writes only: the project memory, <project>-watchdog*.md, *handoff* files, *-prompt-*.md.
+The decision queue: the `dqueue` CLI (skill dqueue)."""
 
 
 _roots = project.roots
@@ -34,8 +37,6 @@ def allowed(path, root, memory):
         return True
     if root not in path.parents:
         return False
-    if path == project.queue_path(root).resolve():  # every watchdog: rules.md names the one writer
-        return True
     name = path.name
     if "handoff" in name.lower() or fnmatch.fnmatchcase(name, "*-prompt-*.md"):
         return True
@@ -68,8 +69,15 @@ def _backup(settings, text, today):
     p.write_text(text, encoding="utf-8")
 
 
+def _is_guard(hook):
+    """A guard hook of any version: its command runs watchdog.py with the argument guard."""
+    c = hook.get("command") if isinstance(hook, dict) else None
+    return isinstance(c, str) and "watchdog.py" in c and c.rstrip().endswith(" guard")
+
+
 def install(settings, today=None):
-    """Add the PreToolUse hook to a settings.json once. Returns "added" or "present". Backs up the old file.
+    """Add the PreToolUse hook to a settings.json once. Returns "added", "updated" (an older guard command replaced,
+    never a second guard) or "present". Backs up the old file.
     A file that is not a JSON object with the usual shape is left alone (ValueError)."""
     settings = Path(settings)
     text = settings.read_text(encoding="utf-8") if settings.exists() else ""
@@ -82,9 +90,13 @@ def install(settings, today=None):
         return "present"
     if text:
         _backup(settings, text, today)
-    groups.append({"matcher": MATCHER, "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": 10}]})
+    old = [h for g in groups for h in g.get("hooks", []) if _is_guard(h)]
+    for h in old:
+        h["command"] = HOOK_COMMAND
+    if not old:
+        groups.append({"matcher": MATCHER, "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": 10}]})
     settings.parent.mkdir(parents=True, exist_ok=True)
     tmp = settings.with_name(f".{settings.name}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(settings)
-    return "added"
+    return "updated" if old else "added"

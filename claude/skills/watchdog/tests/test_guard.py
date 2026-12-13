@@ -6,7 +6,7 @@ of `watchdog.py guard --install --settings F`. Use cases 1-15, 19-20 and 24 of t
 The hook reads the PreToolUse JSON on stdin. Pass: exit 0, no output. Refuse: exit 2, the reason on stderr.
 Allow-list of a watchdog session (paths from the git root of the project):
   the project's memory folder; <prompts folder>/<project>-watchdog*.md; a file name with "handoff" (any type,
-  any case); *-prompt-*.md; the queue file (every watchdog)."""
+  any case); *-prompt-*.md. Not the decision queue: a watchdog changes it only with the `dqueue` CLI (spec B11)."""
 import json
 import os
 import subprocess
@@ -20,6 +20,8 @@ SKILL = HERE.parent
 SCRIPT = SKILL / "scripts" / "watchdog.py"
 sys.path.insert(0, str(SKILL.parent / "handoff-session-context" / "scripts"))
 import context  # noqa: E402
+sys.path.insert(0, str(SKILL / "scripts"))
+from guard import HOOK_COMMAND  # noqa: E402
 
 SID = "0a1b2c3d-1111-2222-3333-444455556666"
 WATCHDOG = "myproj (watchdog) #0a1b2c3d"
@@ -215,26 +217,14 @@ class TestOutside(Watchdog):
                     self.root / "scratchpad/query.py", self.root / ".claude/settings.json"], self.assertRefused)
 
 
-# 10, 11. the queue: every watchdog (the rules text names the one writer)
+# 10, 11. the queue is not a watchdog file: the `dqueue` CLI (Bash) is its one writer (spec B11)
 class TestQueue(Watchdog):
-    def part(self, text):
+    def test_queue_files_are_refused(self):
         p = self.proj / "docs/prompts/myproj-watchdog.md"
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-
-    def test_default_queue(self):
-        self.check([".claude/docs/decisions/queue.md"], self.assertPass)
-
-    def test_queue_named_in_the_project_part(self):
-        self.part("# myproj\n\nQueue file: `docs/decisions/queue.md` (only the slave writes it).\n")
-        self.check(["docs/decisions/queue.md"], self.assertPass)
-        self.check(["docs/decisions/other.md"], self.assertRefused)
-
-    def test_either_machine(self):
-        for name in ("myproj (watchdog-master)", "myproj (watchdog-slave)"):
-            with self.subTest(name=name):
-                self.live(name)
-                self.check([".claude/docs/decisions/queue.md"], self.assertPass)
+        p.write_text("# myproj\n\nQueue file: `docs/decisions/queue.md`\n")  # prose names no allowed file
+        self.check([".claude/docs/decisions/queue.md", ".claude/docs/queue.md", "docs/decisions/queue.md"],
+                   self.assertRefused)
 
 
 # 12. a sub-agent does the routed work
@@ -355,6 +345,34 @@ class TestInstall(Base):
         (home / ".claude/skills/watchdog").symlink_to(SKILL)
         self.live(WATCHDOG)
         self.assertRefused(self.run_hook(home))
+
+    def test_the_hook_runs_through_the_launcher(self):  # the uv shebang of watchdog.py picks the Python (spec B3)
+        self.assertIn('"$f" guard', HOOK_COMMAND)
+        self.assertNotIn("python3", HOOK_COMMAND)
+
+    def test_the_hook_runs_with_a_short_path(self):  # a hook may get PATH=/usr/bin:/bin
+        home = self.root / "home"
+        (home / ".claude/skills").mkdir(parents=True)
+        (home / ".claude/skills/watchdog").symlink_to(SKILL)
+        self.live(WATCHDOG)
+        self.install()
+        command = self.entries()[0]["command"]
+        r = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(self.payload(self.proj / "src/main.py")),
+                           text=True, capture_output=True, env=self.env(HOME=str(home)),  # env(): PATH=/usr/bin:/bin
+                           cwd=self.root)
+        self.assertRefused(r)
+
+    def test_an_old_guard_command_is_replaced_not_added(self):
+        old = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || python3 "$f" guard'
+        other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "other"}]}
+        self.settings.write_text(json.dumps({"hooks": {"PreToolUse": [
+            other, {"matcher": MATCHER, "hooks": [{"type": "command", "command": old, "timeout": 10}]}]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual([h["command"] for h in self.entries()], [HOOK_COMMAND])
+        self.assertEqual(json.loads(self.settings.read_text())["hooks"]["PreToolUse"][0], other)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual((self.install().stdout.strip()), "present")
 
     def test_a_missing_script_never_blocks(self):  # python3 exits 2 for a missing file, and 2 blocks the tool
         self.live(WATCHDOG)

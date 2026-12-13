@@ -29,9 +29,18 @@ check "watchdog.py is executable"               [ -x "$skill/scripts/watchdog.py
 check "SKILL.md sets W"                         holds "$skill/SKILL.md" 'W=~/.claude/skills/watchdog/scripts/watchdog.py'
 # shellcheck disable=SC2016
 for cmd in '$W init' '$W public' '$W start' '$W status' '$W handoff' '$W ready' '$W retire' '$W restore' '$W whatsup' \
-  '$W queue add' '$W queue list' '$W queue decide' '$W queue default' '$W queue close' '$W queue ref' '$W guard' '$W help'; do
+  '$W guard' '$W help' 'dqueue add --title' 'dqueue list' 'dqueue decide' 'dqueue default' 'dqueue close' 'dqueue ref'; do
   check "SKILL.md names $cmd"                   holds "$skill/SKILL.md" "$cmd"
 done
+# The decision queue left the watchdog (spec watchdog-dqueue-split D2-D4): the skill names the dqueue CLI only.
+# shellcheck disable=SC2016  # literal text in SKILL.md, not expanded
+check "SKILL.md: no \$W queue"                  lacks "$skill/SKILL.md" '\$W queue'
+check "no watchdog.py queue in the skill"       lacks "$skill" 'watchdog\.py queue'
+check "SKILL.md names the dqueue skill"         holds "$skill/SKILL.md" "skill \`dqueue\`"
+check "SKILL.md: the Inbox item of a new row"   holds "$skill/SKILL.md" "inbox add --type decision"
+check "SKILL.md: the Inbox answer"              holds "$skill/SKILL.md" "inbox answer"
+check "SKILL.md: machine from the hostname"     holds "$skill/SKILL.md" "hostname"
+check "no queue template in the skill"          [ ! -e "$skill/templates/queue.md" ]
 for fe in "--frontend rex" "--frontend desktop" "--dry-run" "detach_session" "start_session"; do
   check "SKILL.md names $fe"                    holds "$skill/SKILL.md" "$fe"
 done
@@ -42,9 +51,9 @@ for anchor in \
   "2 h" \
   "never a default" \
   "deletion" \
-  "queue add" \
-  "queue decide" \
-  "queue default" \
+  "dqueue add" \
+  "dqueue decide" \
+  "dqueue default" \
   "ScheduleWakeup" \
   "CronCreate" \
   "one line per milestone" \
@@ -77,10 +86,8 @@ check "rules.md: no 70 % limit"                 lacks "$skill/rules.md" "70 %"
 
 # Row titles (queue-titles prompt, use cases 20-21): rule 2 asks for them; every documented add has a title.
 check "rules.md: D-id with its title"           holds "$skill/rules.md" "write each D-id with its title"
-check "rules.md: queue ref"                     holds "$skill/rules.md" "queue ref"
-check "rules.md: queue add has --title"         holds "$skill/rules.md" "queue add --title"
-check "SKILL.md: queue add has --title"         holds "$skill/SKILL.md" "queue add --title"
-check "queue template names queue ref"          holds "$skill/templates/queue.md" "queue ref"
+check "rules.md: dqueue ref"                    holds "$skill/rules.md" "dqueue ref"
+check "rules.md: dqueue add has --title"        holds "$skill/rules.md" "dqueue add --title"
 
 # Rule 1 against inline work (gaps G3, G4, G5). The phrases may wrap: compare them in one line, inside section 1.
 rule1() {

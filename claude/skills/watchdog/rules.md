@@ -32,7 +32,7 @@ investigation, artifacts): the routed session follows them.
 - The owner gets from the watchdog: the route line, one result line per milestone, and the decisions that need him, each id with
   a one-line description (for example "D12 (load of the test data)"). The details (diffs, test lists, logs) stay in the session
   that owns the work.
-- In a message, write each D-id with its title; `queue ref` prints them (`watchdog.py queue ref D12 D13`).
+- In a message, write each D-id with its title; `dqueue ref` prints them (`dqueue ref D12 D13`).
 - The owner discusses all project work in the watchdog chat, so that he keeps the picture of what happens across the work
   sessions. Never send him to a work session's window for a discussion. The watchdog passes his words to the session that owns the
   work (or starts a new session when none exists), and brings back the session's questions, findings and device checks: the
@@ -47,22 +47,23 @@ investigation, artifacts): the routed session follows them.
 The watchdog never calls it. To ask the owner, in one step:
 1. Write the question as a plain chat message: the options, the recommended decision, and what the watchdog does with that
    decision after 2 h.
-2. Run `watchdog.py queue add --title "<at most 8 words>" --item "<question>" --default "<recommended decision>"` (path: the
-   project part, default `.claude/docs/decisions/queue.md`). It reads the file again, takes the next id, writes the `open` row and
-   queues one Inbox item (`type: decision`, `links.ref` = the D-id). With no Inbox on this machine the row is enough. Never
-   rename or reuse an id. A question that must never get a default (rule 4) gets `--default "none: <why>"`.
+2. Record it with the `dqueue` CLI (skill `dqueue`; SKILL.md section D): `dqueue next-id`, then one Inbox item
+   (`type: decision`, `links.ref` = the D-id), then `dqueue add --title "<at most 8 words>" --item "<question> · Inbox <I-id>"
+   --default "<recommended decision>"`. `dqueue add` reads the file again, takes the next id and writes the `open` row. With no
+   Inbox on this machine the row is enough. Never rename or reuse an id; never edit the queue file by hand. A question that must
+   never get a default (rule 4) gets `--default "none: <why>"`.
 3. The Inbox item reaches the page when the skill `triage-inbox` flushes the outbox.
-4. Set the one wake-up that `queue add` prints, for 2 h later: `ScheduleWakeup` when the tool is in your list, else the `CronCreate`
-   one-shot line. Its prompt is `watchdog queue default D<nn>`.
+4. Set one wake-up for 2 h later: `ScheduleWakeup` (`delaySeconds=7200`) when the tool is in your list, else a one-shot
+   `CronCreate`. Its prompt is `dqueue default D<nn>`.
 5. Continue with the work that does not depend on the answer, and end the turn when nothing is left.
 
 ## 4. The 2 h default
 
-- An answer in chat within 2 h: act on it; `watchdog.py queue decide D<nn> "<answer>"` writes `decided <YYYY-MM-DD>: <answer>`
-  into the row and the Inbox item.
-- No answer after 2 h (the wake-up): `watchdog.py queue default D<nn>` writes `default taken <YYYY-MM-DD HH:MM UTC>: <decision>`
-  into the row and the item; it refuses a row that is not open, younger than 2 h, or whose default starts with "none". Act; tell
-  the owner in one line. `watchdog.py queue close` moves the rows done more than 7 days ago to "Closed". The owner can reverse it later; the row stays 7 days in the table.
+- An answer in chat within 2 h: act on it; `dqueue decide D<nn> "<answer>"` writes `decided <YYYY-MM-DD>: <answer>`
+  into the row; `af inbox answer <I-id> "<answer>"` closes the Inbox item.
+- No answer after 2 h (the wake-up): `dqueue default D<nn>` writes `default taken <YYYY-MM-DD HH:MM UTC>: <decision>`
+  into the row (then `af inbox answer` for the item); it refuses a row that is not open, younger than 2 h, or whose default
+  starts with "none". Act; tell the owner in one line. `dqueue close` moves the rows done more than 7 days ago to "Closed". The owner can reverse it later; the row stays 7 days in the table.
 - **There is never a default** for: a deletion (rule 12), a plan or a spec, a rule text, a commit or a push, a write to a shared
   or external system. The row stays open for the owner. A plan or spec starts only on the owner's explicit approval.
 

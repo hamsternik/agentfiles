@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of `watchdog.py start` (the title from the project folder and the machines of the project part) and of the
+"""Tests of `watchdog.py start` (the title from the project folder and the machine from the hostname rule) and of the
 removed `new`. Use cases 1-4 and 10 of docs/local/PLAN-watchdog-skill.md. The classes TestWorkSession and below: the
 work-session cases 1-7 of gap G2, option A (the owner chose it, 2026-11-27)."""
 import json
@@ -37,6 +37,13 @@ ONE = ("## Machines\n\n| Machine | Checkout | Reach | Notes |\n|---|---|---|---|
 
 
 class TestOneMachine(StartBase):
+    def host(self, name, *extra):
+        r = self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--json", *extra,
+                     extra={"WATCHDOG_HOSTNAME": name})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout)
+        return d["name"].rsplit(" #", 1)[0]
+
     def test_title_and_name_with_the_machine_given(self):
         r = self.start("--machine", "master")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -45,21 +52,32 @@ class TestOneMachine(StartBase):
         self.assertEqual(d["name"], f"watchdog (proj:master) #{d['session'][:8]}")
         self.assertEqual(d["window_label"], f"watchdog (proj:master) #{d['session'][:8]}")
 
-    def test_no_machine_and_none_listed_is_usage(self):  # the part has only a placeholder row
-        r = self.start()
+    # the hostname rule (owner 2026-11-10, spec B10): "agent" or "masterslave" in the name, any case, is the slave
+    def test_hostname_rule(self):
+        for name, machine in (("Nikis-MacBook-Pro", "master"), ("test-mac", "master"), ("agents-macbook-m1", "slave"),
+                              ("AGENT-mini", "slave"), ("my-MasterSlave-box", "slave"), ("master", "master")):
+            with self.subTest(name=name):
+                self.assertEqual(self.host(name), f"watchdog (proj:{machine})")
+
+    def test_machine_flag_wins_over_the_hostname(self):
+        self.assertEqual(self.host("agents-macbook-m1", "--machine", "master"), "watchdog (proj:master)")
+        self.assertEqual(self.host("Nikis-MacBook-Pro", "--machine", "slave"), "watchdog (proj:slave)")
+
+    def test_the_machines_table_of_the_prompt_is_not_read(self):  # prose is not data (spec section 1)
+        text = self.part.read_text()
+        self.part.write_text(text[:text.index("## Machines")] + ONE)  # lists only the slave
+        self.assertEqual(self.host("Nikis-MacBook-Pro"), "watchdog (proj:master)")
+        self.part.write_text(text[:text.index("## Machines")] + MACHINES)  # lists two machines
+        self.assertEqual(self.host("Nikis-MacBook-Pro"), "watchdog (proj:master)")
+
+    def test_no_prompt_file_still_starts(self):
+        self.part.unlink()
+        self.assertEqual(self.host("agents-macbook-m1"), "watchdog (proj:slave)")
+
+    def test_unknown_machine_is_usage(self):
+        r = self.start("--machine", "laptop")
         self.assertEqual(r.returncode, 64)
-        self.assertIn("--machine", r.stderr)
-
-    def test_the_one_listed_machine_is_the_default(self):
-        text = self.part.read_text()
-        self.part.write_text(text[:text.index("## Machines")] + ONE)
-        d = json.loads(self.start().stdout)
-        self.assertEqual(d["name"], f"watchdog (proj:slave) #{d['session'][:8]}")
-
-    def test_the_machine_must_be_the_listed_one(self):
-        text = self.part.read_text()
-        self.part.write_text(text[:text.index("## Machines")] + ONE)
-        self.assertEqual(self.start("--machine", "master").returncode, 64)
+        self.assertIn("master or slave", r.stderr)
 
     def test_bad_machine_name_is_usage(self):
         self.assertEqual(self.start("--machine", "a b").returncode, 64)
@@ -71,28 +89,6 @@ class TestOneMachine(StartBase):
     def test_prompt_file_wins(self):
         d = json.loads(self.start("--machine", "master", "--prompt-file", "docs/x.md").stdout)
         self.assertTrue(d["argv"][-1].startswith("Read docs/x.md first."), d["argv"][-1])
-
-
-# 2. two machines: "<project> (watchdog-<machine>) #<id>"; --machine is required
-class TestTwoMachines(StartBase):
-    def setUp(self):
-        super().setUp()
-        text = self.part.read_text()
-        self.part.write_text(text[:text.index("## Machines")] + MACHINES)
-
-    def test_machine_title(self):
-        d = json.loads(self.start("--machine", "master").stdout)
-        self.assertRegex(d["name"], r"^watchdog \(proj:master\) #[0-9a-f]{8}$")
-
-    def test_no_machine_is_usage(self):
-        r = self.start()
-        self.assertEqual(r.returncode, 64)
-        self.assertIn("--machine", r.stderr)
-
-    def test_unknown_machine_is_usage(self):
-        r = self.start("--machine", "laptop")
-        self.assertEqual(r.returncode, 64)
-        self.assertIn("master, slave", r.stderr)
 
 
 # 3. a live session of the title: refused
