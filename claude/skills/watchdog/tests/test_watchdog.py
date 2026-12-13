@@ -434,7 +434,7 @@ class TestReadyRetire(Base):
         self.assertIn("ready", r.stderr)
 
     def test_name_not_a_watchdog_title(self):
-        self.live(OLD_ID, f"deprecated {T} #aaaaaaaa")
+        self.live(OLD_ID, f"moved to {T} #aaaaaaaa")
         r = self.retire()
         self.assertEqual(r.returncode, 2)
         self.assertIn("title", r.stderr)

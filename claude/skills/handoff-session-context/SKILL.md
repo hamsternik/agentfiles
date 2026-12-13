@@ -38,7 +38,8 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
    Never overwrite a hand-off file. Write only the essentials: the successor works from this file and the project
    files, not from this chat. State, running processes with PIDs, open items, facts no file holds yet, next steps.
 3. **Start the successor** on this machine with the same model. The successor's name is `<fixed title> #<its short
-   id>`; the fixed title is the session title without a ` #xxxxxxxx` suffix.
+   id>`; the fixed title is the session title without a ` #xxxxxxxx` suffix. A watchdog
+   passes `watchdog (<project>:<master|slave>)` instead, whatever its session title is.
    - `python3 $W handoff --title "<fixed title>" --handoff-file <file> --session ${CLAUDE_SESSION_ID} [--prompt-file <prompt>] --frontend rex`
      starts it in a Rex window, in the Rex session of the main repo: in a git worktree that is the main repo's
      session, not one named after the worktree folder (`--rex S` overrides it). In the Desktop app use `--frontend desktop` and call `start_session` with the printed
@@ -56,7 +57,8 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 2. Retire the old session with the command of your first prompt:
    `python3 $W retire --session <old id> --caller ${CLAUDE_SESSION_ID} --frontend <F>` (dry run: check the plan),
    then the same with `--yes`. With `--frontend rex` it types `/rename deprecated <old name>` and `/exit` into the old pane, checks the new name,
-   waits for the old process to end, and renames its window `archived-<label>`. It refuses without your `ready`.
+   waits for the old process to end, and renames its window `archived-<label>`. It refuses without your `ready`. Exit 11:
+   the old session is busy or its input box is not empty; do not clear the box, tell the owner, and run it again later.
 
 ## Watchdog CLI
 

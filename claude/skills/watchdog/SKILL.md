@@ -20,9 +20,9 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W public` | `public`, `private` or `unknown`: in a public repo the project part holds session titles and ids only |
 | `python3 $W start --model M [--machine master\|slave] [--title T] [--first-prompt TEXT \| --prompt-file F] [FRONT-END]` | a new watchdog (or, with `--title`, a work session: it gets only your prompt, or starts empty). Refused while the title runs; Fable only with `--owner-said-fable` on the owner's word. The machine: `--machine`, else the hostname (a name with "agent" or "masterslave" is the slave) |
 | `python3 $W status [--title T]` | the sessions of a title (or of every watchdog title): id, pid, name, context %, last activity |
-| `python3 $W handoff --title T --handoff-file F --session ID [FRONT-END]` | the successor of a live session, same model (skill `handoff-session-context`) |
+| `python3 $W handoff --title T --handoff-file F --session ID [FRONT-END]` | the successor of a live session, same model (skill `handoff-session-context`). The old session is found by `--session`, whatever its title is. A watchdog passes `--title "watchdog (<project>:<master\|slave>)"` (an old watchdog title becomes this form); no `/rename` first |
 | `python3 $W ready --session ID` | a successor marks itself ready |
-| `python3 $W retire --session OLD --caller NEW [FRONT-END] [--yes]` | retire the old session after its successor is ready |
+| `python3 $W retire --session OLD --caller NEW [FRONT-END] [--yes]` | retire the old session after its successor is ready: any title for the successor that `handoff` recorded; with no record, a watchdog title and a successor with the same title or its new form |
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup` | one screen: the watchdog sessions, git, the Inbox outbox (the open decisions: `dqueue list`) |
 | `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
@@ -60,8 +60,8 @@ Run in a session whose folder is the project, on the machine where the watchdog 
 At 50 % of the context window (the Stop hook of `handoff-session-context` asks; tell the owner one line and finish the active tasks first), or when a new session has tools this one
 lacks: write the state into the project part (sessions table with the time in UTC, open items, open D-rows, facts only this
 session knows) and raise its version line. Ask the owner in chat for the commit of the project part (no default). Then run the
-hand-off of the skill `handoff-session-context` (`$W handoff …`, same machine, same model unless the owner says another). The
-successor retires this session (`$W retire`).
+hand-off of the skill `handoff-session-context` (`$W handoff …`, same machine, same model unless the owner says another; `--title`
+is `watchdog (<project>:<master|slave>)`, even when this session has another name). The successor retires this session (`$W retire`).
 
 ## C. Restore and retire
 
@@ -69,7 +69,9 @@ successor retires this session (`$W retire`).
   terminal default from a plain terminal; the Desktop cannot resume). It refuses while the old session runs or was active in the
   last 2 minutes; at level `handoff` or `over` it warns: hand off from a new session instead.
 - `python3 $W retire --session <old> --caller <new> --frontend rex` is a dry run; add `--yes` to act. Terminal and Desktop
-  print the 2 lines to type into the old session.
+  print the 2 lines to type into the old session. In Rex, retire types only when the old session is idle and its input box is empty;
+  else it stops with exit 11 and leaves the box as it is (it can hold the owner's unsent words). Run it again when the pane is free,
+  also after a partial retire (a `deprecated …` name: only `/exit` is typed).
 
 ## D. Decision queue
 

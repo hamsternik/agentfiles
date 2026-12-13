@@ -50,12 +50,18 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the project part; refused while T runs. Old titles "<project> (watchdog[-<machine>])" still count.
            a work session (a title without "watchdog"): only your prompt; with none it starts empty (not desktop)
   handoff  --title T --handoff-file F [--session ID] [--prompt-file F] [--effort E] [--owner-said-fable] [FRONT-END]
-           the successor of the live session of T (same model) and the old session's pid
+           the successor of a live session (same model) and the old session's pid. With --session the old session is
+           found by its id, whatever its title; without it, by T. An old watchdog title as T gives the successor the
+           new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
   ready    --session ID
            mark a successor ready (only then may the old session be retired)
   retire   --session ID [--caller ID] [--verify] [FRONT-END] [--yes]
            check that the old session may be retired; print what to type; --verify: is it retired?
-           with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>
+           Retired: a session of any title by its recorded successor (--caller); with no record, a watchdog title
+           whose successor has the same title (or its new form). The successor must be ready.
+           with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>.
+           It types only when the session is idle and its input box is empty, and presses Enter only when the box
+           holds exactly the command; else it stops (exit 11). Run it again after a partial retire.
   init     [--local]
            the project part from the template (never overwrites); --local: git-exclude it.
            The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
@@ -80,7 +86,8 @@ FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
 Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the project above the cwd), --json.
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
-  10 the background-work menu and the successor may be its child (nothing chosen), 64 usage; a failed rex call: its code.
+  10 the background-work menu and the successor may be its child (nothing chosen), 11 the session is busy or its
+  input box is not empty, 64 usage; a failed rex call: its code.
 Env: WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
 """
 
@@ -507,10 +514,32 @@ def cmd_start(a):
     return 0
 
 
+def _record(session):
+    """The file of the successors that `handoff` started for a session: one session id per line."""
+    return context.cache_dir() / f"{session}.successor"
+
+
+def recorded_successors(session):
+    try:
+        return _record(session).read_text().split()
+    except OSError:
+        return []
+
+
+def new_form(title, project_dir):
+    """(title, error): an old watchdog title as "watchdog (<project>:<master|slave>)"; any other title unchanged."""
+    if not is_watchdog(title) or context.WATCHDOG_NEW.fullmatch(title):
+        return title, None
+    machine = context.watchdog_machine(title)
+    return start_title(argparse.Namespace(title=None, project_dir=project_dir,
+                                          machine=machine if machine in ("master", "slave") else None))
+
+
 def cmd_handoff(a):
-    live = live_of_title(a.title)
-    if a.session:  # the session that hands off (the skill passes its own id)
-        live = [d for d in live if d.get("sessionId") == a.session]
+    if a.session:  # the session that hands off (the skill passes its own id): its title does not matter
+        live = [d for d in live_entries() if d.get("sessionId") == a.session]
+    else:
+        live = live_of_title(a.title)
     if not live:
         return _err(f"no live session of {a.title!r}" + (f" with the id {a.session}" if a.session else "") +
                     " to hand off", 1)
@@ -523,6 +552,9 @@ def cmd_handoff(a):
         return _err(f"no model found in the transcript of {old.get('sessionId')}", 1)
     if _fable_refused(model, a.owner_said_fable):
         return _err("the old session runs on Fable: Fable only on the owner's word (--owner-said-fable)", 4)
+    a.title, err = new_form(a.title, a.project_dir)
+    if err:
+        return _err(err, 64)
     session = str(uuid.uuid4())
     prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") +
               f". You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
@@ -532,6 +564,11 @@ def cmd_handoff(a):
                          f"add --yes).")
     data = {"old": {"session": old.get("sessionId"), "pid": old["pid"], "name": old.get("name")}, "new": plan,
             "project_dir": a.project_dir}
+    if not (a.dry_run or a.json):  # before the start: the successor may run `retire` at once
+        record = _record(old.get("sessionId"))
+        record.parent.mkdir(parents=True, exist_ok=True)
+        with open(record, "a") as fh:
+            fh.write(session + "\n")
     _out(a, data, f"old {old.get('name')} (pid {old['pid']})\n" + " ".join(shlex.quote(x) for x in plan["argv"]))
     return 0
 
@@ -564,22 +601,40 @@ def cmd_retire(a):
     if target is None:
         return _err(f"session {a.session} is not running", 2)
     name = target.get("name") or ""
-    title = base_title(name)
-    if not title or name.startswith(("deprecated", "moved to")) or not is_watchdog(title) or not matches(name, title):
-        return _err(f"session {a.session} has the name {name!r}: not a watchdog title", 2)
+    renamed = name.startswith("deprecated ")  # a partial retire: only /exit is left
+    old_name = name[len("deprecated "):] if renamed else name
+    title = base_title(old_name)
     if a.caller and a.caller == a.session:
         return _err("the caller cannot retire itself", 2)
-    succ = [d for sid, d in entries.items() if sid != a.session and matches(d.get("name"), title)]
-    if not succ:
-        return _err(f"no live successor of {title!r}: start it first", 2)
+    if name.startswith("moved to"):
+        return _err(f"session {a.session} has the name {name!r}: not a watchdog title", 2)
+    recorded = recorded_successors(a.session)
+    succ = [d for sid, d in entries.items() if sid != a.session and sid in recorded]
+    if succ:  # the record of the hand-off: any title, but only for its successor
+        if a.caller:
+            succ = [d for d in succ if d.get("sessionId") == a.caller]
+            if not succ:
+                return _err(f"the caller {a.caller} is not the recorded successor of {a.session}", 2)
+        elif not is_watchdog(title):
+            return _err(f"session {a.session} has the name {name!r}: give --caller <your session id>", 2)
+    else:  # no record (before the record, by hand, Desktop): the successor has the same title, or its new form
+        if not is_watchdog(title) or not matches(old_name, title):
+            return _err(f"session {a.session} has the name {name!r}: not a watchdog title, and no successor of it "
+                        f"is recorded", 2)
+        titles = [t for t in (title, new_form(title, a.project_dir)[0]) if t]
+        succ = [d for sid, d in entries.items()
+                if sid != a.session and any(matches(d.get("name"), t) for t in titles)]
+        if not succ:
+            return _err(f"no live successor of {title!r}: start it first", 2)
     ready = [d for d in succ if (context.cache_dir() / f"{d.get('sessionId')}.ready").exists()]
     if not ready:
         return _err(f"the successor {succ[0].get('name')!r} is not ready: it must run `watchdog.py ready` first", 2)
-    new_name = f"deprecated {name}"
+    new_name = name if renamed else f"deprecated {name or a.session[:8]}"
+    lines = ([] if renamed else [f"/rename {new_name}"]) + ["/exit"]
     data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": new_name,
-            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid"),
-            "type": [f"/rename {new_name}", "/exit"]}
-    _out(a, data, f"retire {name} (pid {target['pid']}): type `/rename {new_name}`, Enter, then `/exit`, Enter")
+            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid"), "type": lines}
+    steps_text = ", then ".join(f"`{x}`, Enter" for x in lines)
+    _out(a, data, f"retire {name} (pid {target['pid']}): type {steps_text}")
     return 0
 
 
@@ -745,6 +800,7 @@ def _launch(a):
         if a.frontend == "rex" and a.yes:  # a dry run changes nothing
             launcher.restore_label(a.project_dir)
         return steps.retire(launcher, d, a.yes, verified=lambda: is_retired(a.session), alive=_alive, descends=descends,
+                            status=lambda: live_by_session().get(a.session, {}).get("status"),
                             verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
                             exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30))
     except RexError as e:

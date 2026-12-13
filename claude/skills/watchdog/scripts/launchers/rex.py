@@ -11,6 +11,7 @@ is the project name, the search above applies. REX_SESSION never chooses it.
 """
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -26,6 +27,25 @@ class RexError(RuntimeError):
     def __init__(self, msg, code=1):
         super().__init__(msg)
         self.code = code
+
+
+# --format=vt: a suggestion in an empty box is dim (SGR 2), maybe with an inverse cursor on its first letter
+_GHOST = re.compile(r"(?:\x1b\[7m.(?:\x1b\[[0-9;]*m)*)?\x1b\[(?:0;)?2m[^\x1b\r\n]*")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_SKIP = re.compile(r"\x1b\[(\d*)C")  # cursor right: the capture writes spaces so
+
+
+def input_text(screen):
+    """The text in Claude Code's input box (between the last two rule lines, after "❯"), or None when none shows."""
+    screen = _SKIP.sub(lambda m: " " * int(m.group(1) or 1), screen)
+    lines = [_ANSI.sub("", _GHOST.sub("", x)).strip() for x in screen.split("\n")]
+    rules = [i for i, x in enumerate(lines) if x.startswith("───") and x.endswith("─")]
+    if len(rules) < 2:
+        return None
+    box = lines[rules[-2] + 1:rules[-1]]
+    if not box or not box[0].startswith("❯"):
+        return None
+    return "\n".join([box[0][1:], *box[1:]]).strip()
 
 
 def _rex(args):
@@ -190,13 +210,19 @@ class Rex:
                                         block=b["block_id"])
         return None
 
+    def send_text(self, pane, text):
+        self.run(["send", "-s", pane.session, "-b", pane.block, text])
+
     def send_line(self, pane, text):
         if text:
-            self.run(["send", "-s", pane.session, "-b", pane.block, text])
+            self.send_text(pane, text)
         self.run(["send-key", "-s", pane.session, "-b", pane.block, "enter"])
 
     def capture(self, pane):
         return self.run(["capture", "-s", pane.session, "-b", pane.block, "--trim"])
+
+    def input_box(self, pane):
+        return input_text(self.run(["capture", "-s", pane.session, "-b", pane.block, "--trim", "--format=vt"]))
 
     def rename_window(self, pane, label):
         self.run(["window", "rename", "-s", pane.session, pane.window, label])

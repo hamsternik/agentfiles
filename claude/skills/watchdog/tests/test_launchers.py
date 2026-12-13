@@ -392,6 +392,7 @@ class FakeLauncher:
                  windows=(), screen=""):
         self.caps = frozenset(caps)
         self.screen = screen  # the text of the old pane after /exit
+        self.box = ""  # the input box
         self.events = [] if events is None else events
         self.windows = windows  # (label, ended) pairs in the target session
         self.pane = launchers().Pane(session="proj", window="window:2", label=LABEL, block="block:2") if pane else None
@@ -409,8 +410,15 @@ class FakeLauncher:
         return [launchers().Pane(session="proj", window=f"window:{i}", label=label, block=f"block:{i}")
                 for i, (label, ended) in enumerate(self.windows) if ended and match(label)]
 
+    def send_text(self, pane, text):
+        self.box += text
+
     def send_line(self, pane, text):
-        self.events.append(("send", text))
+        self.events.append(("send", self.box + text))
+        self.box = ""
+
+    def input_box(self, pane):
+        return self.box
 
     def rename_window(self, pane, label):
         self.events.append(("rename", label))

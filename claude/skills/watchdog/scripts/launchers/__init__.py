@@ -40,6 +40,9 @@ class Launcher(Protocol):
         """The windows in the session that plan would start in, whose label match(label) accepts and whose
         processes have all ended (one Pane per window)."""
 
+    def send_text(self, pane: Pane, text: str) -> None:
+        """Type the text, without Return."""
+
     def send_line(self, pane: Pane, text: str) -> None:
         """Type the text (may be empty) and press Return."""
 
@@ -48,6 +51,9 @@ class Launcher(Protocol):
 
     def capture(self, pane: Pane) -> str:
         """The text on the pane's screen (cap "capture")."""
+
+    def input_box(self, pane: Pane) -> Optional[str]:
+        """The text in the input box of Claude Code, "" when empty; None when no box shows (cap "capture")."""
 
 
 def get(name, **opts):

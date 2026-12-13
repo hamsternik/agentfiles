@@ -1,12 +1,14 @@
 """The order of the steps of a start and a retire, for any launcher (no front-end knowledge, no CLI).
 
 Exit codes (those of rex-watchdog.sh): 0 ok, 5 no session got the name in time, 7 rename not seen, 8 the old process
-did not exit, 9 no pane has the pid, 10 the old session shows the background-work menu and retire may not answer it.
+did not exit, 9 no pane has the pid, 10 the old session shows the background-work menu and retire may not answer it,
+11 the old session is busy or its input box does not hold what retire expects.
 """
 import sys
 import time
 
 NEEDED_TO_RETIRE = frozenset({"find_pane", "send", "rename"})
+IDLE = (None, "idle", "shell")  # session statuses that take input ("shell": a background shell runs)
 # /exit with background tasks: "1 Exit and stop tasks / 2 Move to background and exit / 3 Stay" (seen 2026-11-27)
 BACKGROUND_MENU = "Background work is running"
 
@@ -31,9 +33,51 @@ def start(launcher, plan, name, wait_name, timeout=60, out=None, err=None, match
     return 0
 
 
+def _box_shows(launcher, pane, text, sleep, tries):
+    """True when the input box holds `text` ("" = empty) within `tries` reads. Spaces are ignored: the box wraps."""
+    want = "".join(text.split())
+    for n in range(max(tries, 1)):
+        if n:
+            sleep(1)
+        box = launcher.input_box(pane)
+        if box is not None and "".join(box.split()) == want:
+            return True
+    return False
+
+
+def _blocked(launcher, pane, status):
+    """Why retire must not type now, or None."""
+    state = status() if status else None
+    if state not in IDLE:
+        return f"the session is {state}"
+    if "capture" not in launcher.caps:
+        return None
+    box = launcher.input_box(pane)
+    if box is None:
+        return "no input box is on the screen (a dialog or a menu is open)"
+    return "the input box holds text (it can be unsent words: retire does not clear it)" if box else None
+
+
+def _type(launcher, pane, line, sleep, tries, err):
+    """Type line into an empty input box and press Enter only when the box holds exactly the line."""
+    if "capture" not in launcher.caps:
+        launcher.send_line(pane, line)
+        return True
+    if not _box_shows(launcher, pane, "", sleep, tries):
+        print(f"watchdog.py: the input box of pane {pane.block} is not empty: `{line}` not typed", file=err)
+        return False
+    launcher.send_text(pane, line)
+    if not _box_shows(launcher, pane, line, sleep, tries):
+        print(f"watchdog.py: the input box of pane {pane.block} does not hold exactly `{line}`: Enter not sent; "
+              f"check the box, then run retire again", file=err)
+        return False
+    launcher.send_line(pane, "")
+    return True
+
+
 def retire(launcher, plan, yes, verified, alive, sleep=time.sleep, verify_tries=10, exit_wait=30, out=None, err=None,
-           descends=None):
-    """Rename the old session to plan["new_name"], wait for the new name, /exit it, wait for its process to end, then
+           descends=None, status=None):
+    """Type only when status() is idle and the input box is empty (else exit 11, nothing typed). Rename the old session to plan["new_name"], wait for the new name, /exit it, wait for its process to end, then
     rename its window archived-<label>. plan: the JSON of `watchdog.py retire`.
     If /exit shows the background-work menu, answer "1 Exit and stop tasks" only when descends(successor pid, old pid)
     is False (stopping the old tasks cannot stop the successor); else choose nothing and stop (exit 10)."""
@@ -49,14 +93,23 @@ def retire(launcher, plan, yes, verified, alive, sleep=time.sleep, verify_tries=
     if pane is None:
         print(f"watchdog.py: no {launcher.name} pane runs pid {pid} (session {plan['session']}): nothing sent", file=err)
         return 9
+    blocked = _blocked(launcher, pane, status)
     if not yes:
+        if blocked:
+            print(f"note: --yes would stop now: {blocked}", file=out)
         print(f"plan (dry run; add --yes to act) for pid {pid} in window {pane.label!r} ({pane.window}), "
               f"pane {pane.block}:", file=out)
-        print(f"  type `/rename {plan['new_name']}`, Enter   (then check the new name)", file=out)
+        if len(plan["type"]) > 1:
+            print(f"  type `/rename {plan['new_name']}`, Enter   (then check the new name)", file=out)
         print(f"  type `/exit`, Enter   (then wait for pid {pid} to end)", file=out)
         print(f"  rename the window to {'archived-' + pane.label!r}", file=out)
         return 0
-    launcher.send_line(pane, f"/rename {plan['new_name']}")
+    if blocked:
+        print(f"watchdog.py: pane {pane.block}: {blocked}: nothing typed; run retire again when it is free", file=err)
+        return 11
+    rename = f"/rename {plan['new_name']}"
+    if len(plan["type"]) > 1 and not _type(launcher, pane, rename, sleep, verify_tries, err):
+        return 11
     tries, extra = 0, False
     while not verified():
         tries += 1
@@ -65,9 +118,11 @@ def retire(launcher, plan, yes, verified, alive, sleep=time.sleep, verify_tries=
             return 7
         if not extra:  # 11-23: the first Enter did not arrive
             extra = True
-            launcher.send_line(pane, "")
+            if "capture" not in launcher.caps or _box_shows(launcher, pane, rename, sleep, 1):
+                launcher.send_line(pane, "")
         sleep(1)
-    launcher.send_line(pane, "/exit")
+    if not _type(launcher, pane, "/exit", sleep, verify_tries, err):
+        return 11
     waited, answered = 0, False
     while alive(pid):
         if not answered and "capture" in launcher.caps and BACKGROUND_MENU in (launcher.capture(pane) or ""):
