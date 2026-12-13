@@ -1,18 +1,39 @@
 # dqueue
 
 The decision queue file of a project: parse it, change its rows, and check that the local copy is the newest one
-when two machines share it through git. Standard library only; it runs on the system Python 3.9 (`/usr/bin/python3`).
+when two machines share it through git. Standard library only. The launcher runs through `uv` on the Python that its
+header pins (`requires-python = "==3.15.*"`); uv downloads that Python when it is missing.
 
-Users: the watchdog skill (`watchdog.py queue …` imports the package and adds the Inbox and the wake-up lines), and
+Users: any human or agent through the CLI (skill `dqueue`, agentfiles `claude/skills/dqueue`), the watchdog skill, and
 shelf-crawl `status.py` (the CLI, `--file … --fresh [--ssh HOST] list --oldest-first`).
 
 The global flags `--file`, `--fresh`, `--no-fresh` and `--ssh` come before the command:
 `dqueue --file F --fresh list`, not `dqueue --file F list --fresh` (that one is a usage error, exit 64).
 
+## Queue file
+
+`--file F` (before the command) names the queue file. Without it, dqueue reads `.dqueue.toml` at the git root of the
+current folder:
+
+```toml
+# Path of the queue file, relative to the git root.
+file = ".claude/docs/queue.md"
+```
+
+Strict: `file` is required, a relative path that stays in the project; another key is an error. A missing or bad config
+is exit 1 with the fix; there is no silent default.
+
+`dqueue init [--file PATH] [--local-only]` writes `.dqueue.toml` (default `file = ".claude/docs/queue.md"`) and the
+queue from `templates/queue.md`. It never overwrites: each file is `created` or `kept`. An existing config with another
+`file` than `--file` is exit 1. `--local-only` also adds `/.dqueue.toml` to `.git/info/exclude` (once), also on an
+existing config; the queue file is never excluded. Without the flag, `init` does not touch git.
+
 ## Run
 
 ```
-tools/dqueue/bin/dqueue --file docs/decisions/queue.md list            # open rows: D<nn> (title)  status  age
+tools/dqueue/bin/dqueue init --local-only --file docs/decisions/queue.md
+tools/dqueue/bin/dqueue list                                           # open rows: D<nn> (title)  status  age
+tools/dqueue/bin/dqueue --file docs/decisions/queue.md list            # the same, with an explicit file
 tools/dqueue/bin/dqueue --file … --fresh [--ssh HOST] list --oldest-first
 tools/dqueue/bin/dqueue --file … list --all | --json
 tools/dqueue/bin/dqueue --file … ref D80 D84                           # D80 (title), D84 (title)
@@ -44,5 +65,5 @@ with the short title: `**<title>** — <details>`; an older row gets its title f
 
 ## Tests
 
-`python3 -m unittest discover -s tests` in this folder (or `make test` in the repo root). Use cases: the plan
+`uv run --no-project --python 3.15 python -m unittest discover -s tests` in this folder (or `make test` in the repo root). Use cases: the plan
 `docs/local/decision-queue-tool-plan-20261202.md` of shelf-crawl (cases 1–37).

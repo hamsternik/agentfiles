@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The dqueue tool (tools/dqueue): its Python tests pass, and they include the
-# check on the system Python 3.9 when /usr/bin/python3 exists.
+# The dqueue tool (tools/dqueue): its Python tests pass on the Python that the
+# launcher pins (uv, spec B1), and uv is there to run it.
 # Run: make test   (uses /bin/bash, like a fresh Mac)
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -13,8 +13,34 @@ check() {  # check <name> <command...>
   if "$@"; then echo "ok   $what"; else echo "FAIL $what"; fails=$((fails + 1)); fi
 }
 
+py="$(sed -n 's/^# requires-python = "==\(.*\)\.\*"$/\1/p' "$tool/bin/dqueue")"
 check "launcher is executable"                  [ -x "$tool/bin/dqueue" ]
-check "Python tests pass"                       python3 -m unittest discover -s "$tool/tests" -q
+check "launcher pins a Python"                  [ -n "$py" ]
+check "uv is installed"                         command -v uv
+check "Python tests pass (Python $py)"          uv run --no-project --quiet --python "$py" python -m unittest discover -s "$tool/tests" -q
+
+# The skill (claude/skills/dqueue/SKILL.md) must not drift from the CLI: every
+# `dqueue <command>` and every --flag that it names is in the CLI help.
+skill="${DQUEUE_SKILL:-$repo/claude/skills/dqueue/SKILL.md}"
+cli_help() {
+  local c
+  "$tool/bin/dqueue" --help
+  for c in init list ref next-id add decide default close; do "$tool/bin/dqueue" "$c" --help; done
+}
+in_help() {  # in_help <word>: the word is a command or a flag of the CLI
+  grep -qE -- "(^|[[:space:],{])$1([[:space:],}=]|$)" <<<"$help"
+}
+skill_matches_cli() {
+  local w missing=""
+  for w in $(grep -oE '`dqueue [a-z][a-z-]*' "$skill" | sed 's/^`dqueue //' | sort -u) \
+           $(grep -oE -- '--[a-z][a-z-]*' "$skill" | sort -u); do
+    in_help "$w" || missing="$missing $w"
+  done
+  [ -z "$missing" ] || { echo "     not in the CLI help:$missing"; return 1; }
+}
+help="$(cli_help 2>&1)"
+check "the skill exists"                        [ -f "$skill" ]
+check "the skill names only real commands and flags" skill_matches_cli
 
 [ "$fails" -eq 0 ] || { echo "$fails check(s) failed"; exit 1; }
 echo "all dqueue checks passed"

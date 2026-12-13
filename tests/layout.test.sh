@@ -2,7 +2,7 @@
 # Layout rule: nothing of agentfiles goes directly into ~ on the master or the slave.
 # Personal repos live in ~/Developer/_hamsternik/, work projects in ~/Developer/_work/,
 # runtime state in the clone's .state/. Allowed in ~: what a tool needs there
-# (.ssh, .claude, .config, .vim, Library, the git config files).
+# (.ssh, .claude, .config, .local (XDG: ~/.local/bin for user CLIs), .vim, Library, the git config files).
 # Run: make test
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,7 +18,7 @@ check "dotfiles clone in ~/Developer/_hamsternik"   [ "$(default DOTFILES_DIR)" 
 # Every home path in code and defaults must be a tool location or under ~/Developer.
 paths="$(cd "$repo" && git grep -hoE "(\\\$HOME|\\\$\\{HOME\\}|~)/\\.?[A-Za-z_][A-Za-z0-9_.-]*" -- \
   bin lib roles bootstrap.sh config local.example services Makefile | sort -u)"
-bad="$(grep -vE '/(\.ssh|\.claude|\.config|\.vim|Library|Developer|\.gitconfig(-work)?)$' <<<"$paths" || true)"
+bad="$(grep -vE '/(\.ssh|\.claude|\.config|\.local|\.vim|Library|Developer|\.gitconfig(-work)?)$' <<<"$paths" || true)"
 check "no other home-root path in code or defaults" [ -z "$bad" ]
 [[ -z "$bad" ]] || while IFS= read -r l; do echo "     $l"; done <<<"$bad"
 

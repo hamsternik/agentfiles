@@ -1,5 +1,10 @@
-#!/usr/bin/env python3
-"""dqueue launcher: run it by its path (or through a link); it finds the package next to it. Python 3.9+."""
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""dqueue launcher: run it by its path (or through a link); it finds the package next to it.
+uv runs it on the Python of the header above."""
 import os
 import sys
 

@@ -1,0 +1,38 @@
+---
+name: dqueue
+description: The decision queue of a project — one markdown table of the owner's open decisions, each with a default, an owner and a date — read and changed only with the `dqueue` CLI (agentfiles tools/dqueue). Use when a session must ask the owner a decision and wants it recorded, when the owner answers a D-id, when a decision is 2 h old with no answer, when somebody says "decision queue", "queue", "D<nn>", "open decisions", or when a watchdog needs the open rows. Any agent and any human can use it; it is not tied to the watchdog.
+---
+
+# dqueue: the decision queue
+
+The queue is a markdown file in the project. Read and write it only with the `dqueue` CLI, never with Edit or Write:
+the CLI checks the format, takes the next id, and refuses to write over a newer copy on the other machine.
+
+Reference: agentfiles `tools/dqueue/README.md` (commands, flags, file format, freshness check).
+
+## Find the queue
+
+`dqueue` finds the queue file by itself: `file` in `.dqueue.toml` at the git root. `--file PATH` (before the command) overrides it.
+If it stops with `no .dqueue.toml`, run what the error says: `dqueue init --file <queue path>`
+(add `--local-only` to keep the config out of git). `dqueue init` never overwrites a file.
+
+## Commands
+
+| Need | Command |
+|---|---|
+| open rows | `dqueue list` (`--all`, `--json`, `--oldest-first`); `dqueue --fresh list` reads the newest copy (git upstream, then ssh) |
+| next free id | `dqueue next-id` |
+| ask the owner | `dqueue add --title "<at most 8 words>" --item "<details>" --default "<decision after 2 h>"` (`"none: <why>"` = never a default) |
+| record the answer | `dqueue decide D<nn> "<answer>"` |
+| take the default (2 h, not none) | `dqueue default D<nn>` |
+| ids with titles for a message | `dqueue ref D<nn> D<mm>` |
+| move old rows to "Closed" | `dqueue close` |
+
+Exit codes: 0 ok, 1 not found or file error, 2 refused, 64 usage. On 2, read the message: the local copy is outdated,
+the row is not open, or the default is not due.
+
+## Rules
+
+- In a message to the owner, write each D-id with its title (`dqueue ref`).
+- Never a default for a deletion, a plan or spec, a rule text, a commit or push, or a write to a shared or external system:
+  give `--default "none: <why>"`.

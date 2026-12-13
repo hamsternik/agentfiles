@@ -6,9 +6,10 @@ import json
 import os
 import sys
 
-from . import fresh, table
+from . import config, fresh, table
 
-HELP_EPILOG = """reads: list and ref read the local file; --fresh reads the newest text (git upstream, ssh fallback).
+HELP_EPILOG = """queue file: --file, else `file` in .dqueue.toml at the git root (dqueue init writes it).
+reads: list and ref read the local file; --fresh reads the newest text (git upstream, ssh fallback).
 writes: add, decide, default and close check first that the local file is not outdated (exit 2 if it is);
         --no-fresh skips the check.
 age: "<n> h" under 24 h, "<n> d" from 24 h, "?" for no date."""
@@ -22,14 +23,18 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _parser():
-    ap = _Parser(prog="dqueue", description="The decision queue file: list, ref, next-id, add, decide, default, "
-                 "close.", epilog=HELP_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--file", required=True, help="the queue file, e.g. docs/decisions/queue.md")
+    ap = _Parser(prog="dqueue", description="The decision queue file: init, list, ref, next-id, add, decide, "
+                 "default, close.", epilog=HELP_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--file", help="the queue file; default: `file` in .dqueue.toml at the git root")
     ap.add_argument("--fresh", action="store_true", help="list, ref: read the newest text (git upstream, ssh)")
     ap.add_argument("--no-fresh", action="store_true", help="add, decide, default, close: skip the freshness check")
     ap.add_argument("--ssh", metavar="HOST", help="the other machine: its file is read over ssh when the fetch fails")
-    sub = ap.add_subparsers(dest="cmd", required=True, metavar="{list,ref,next-id,add,decide,default,close}",
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="{init,list,ref,next-id,add,decide,default,close}",
                             parser_class=_Parser)
+    p = sub.add_parser("init", help="write .dqueue.toml and the queue at the git root (never overwrites)")
+    p.add_argument("--file", dest="init_file", metavar="PATH",
+                   help=f"the queue path, relative to the git root (default {config.DEFAULT_FILE})")
+    p.add_argument("--local-only", action="store_true", help="also add /.dqueue.toml to .git/info/exclude")
     p = sub.add_parser("list", help="open rows: D<nn> (title)  status  age")
     p.add_argument("--all", action="store_true", help="every row of the main table")
     p.add_argument("--json", action="store_true", help="the rows as JSON, with the title")
@@ -144,9 +149,28 @@ def _write_cmd(a, path, now):
     return 0
 
 
+def _init(a):
+    if a.file:
+        return _err("init takes its own --file: dqueue init --file PATH", 64)
+    try:
+        lines = config.init(os.getcwd(), a.init_file, a.local_only)
+    except (config.ConfigError, OSError) as e:
+        return _err(str(e), 1)
+    print("\n".join(lines))
+    return 0
+
+
 def main(argv=None):
     a = _parser().parse_args(argv)
-    path = os.path.abspath(a.file)
+    if a.cmd == "init":
+        return _init(a)
+    if a.file:
+        path = os.path.abspath(a.file)
+    else:
+        try:
+            path = str(config.queue_path(os.getcwd()))
+        except config.ConfigError as e:
+            return _err(str(e), 1)
     if not os.path.isfile(path):
         return _err(f"no queue file {path}", 1)
     now = _now()

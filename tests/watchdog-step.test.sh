@@ -3,7 +3,8 @@
 # ~/.claude/skills, removes the old start-project-watchdog link when it points
 # into this clone, is idempotent, leaves a skill that is not ours alone, and
 # changes nothing with --dry-run. Use case 26 of PLAN-watchdog-skill.
-# It also adds the watchdog guard hook (PreToolUse) to each work project.
+# It also adds the watchdog guard hook (PreToolUse) to each work project, and
+# links the dqueue skill and the `dqueue` CLI only when this clone has them (spec B13).
 # Temp HOME/AF_HOME/AF_LOCAL.
 # Run: make test   (uses /bin/bash, like a fresh Mac)
 set -euo pipefail
@@ -18,8 +19,8 @@ setup() {
 
 step() {  # step <file> [VAR=value...]; sets $out, $rc
   local r=0 f="$1"; shift
-  out="$(env "$@" AF_ROOT="$repo" HOME="$tmp/home" AF_HOME="$tmp/af" AF_LOCAL="$tmp/local" AF_WORK_ROOT="$tmp/work" \
-    PATH="/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(command -v python3)")" /bin/bash "$repo/$f" 2>&1)" || r=$?
+  out="$(env AF_ROOT="$repo" HOME="$tmp/home" AF_HOME="$tmp/af" AF_LOCAL="$tmp/local" AF_WORK_ROOT="$tmp/work" \
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(command -v python3)")" "$@" /bin/bash "$repo/$f" 2>&1)" || r=$?
   rc=$r
 }
 
@@ -54,6 +55,18 @@ git_hides_settings() { ! git -C "$1" status --porcelain --untracked-files=all | 
 link="home/.claude/skills/watchdog"
 src="$repo/claude/skills/watchdog"
 old="home/.claude/skills/start-project-watchdog"
+dq_link="home/.claude/skills/dqueue"
+dq_bin="home/.local/bin/dqueue"
+
+fake_root() {  # $tmp/root: this clone through links, with no claude/skills/dqueue and no tools/
+  local e
+  mkdir -p "$tmp/root/claude/skills"
+  for e in "$repo"/* "$repo"/.[!.]*; do
+    case "${e##*/}" in claude|tools|.git) ;; *) ln -s "$e" "$tmp/root/${e##*/}" ;; esac
+  done
+  for e in "$repo"/claude/*; do [[ "${e##*/}" == skills ]] || ln -s "$e" "$tmp/root/claude/${e##*/}"; done
+  for e in "$repo"/claude/skills/*; do [[ "${e##*/}" == dqueue ]] || ln -s "$e" "$tmp/root/claude/skills/${e##*/}"; done
+}
 
 for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; do
   setup
@@ -61,9 +74,22 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   check "$file: exits 0"                         [ "$rc" = 0 ]
   check "$file: links the skill"                 links_to "$tmp/$link" "$src"
   check "$file: the CLI runs through the link"   [ -x "$tmp/$link/scripts/watchdog.py" ]
+  check "$file: links the dqueue skill"          links_to "$tmp/$dq_link" "$repo/claude/skills/dqueue"
+  check "$file: links the dqueue CLI"            links_to "$tmp/$dq_bin" "$repo/tools/dqueue/bin/dqueue"
   step "$file"
   check "$file: a second run exits 0"            [ "$rc" = 0 ]
   check "$file: a second run keeps the link"     links_to "$tmp/$link" "$src"
+  check "$file: a second run keeps the dqueue CLI" links_to "$tmp/$dq_bin" "$repo/tools/dqueue/bin/dqueue"
+  rm -rf "$tmp"
+
+  # a clone with no dqueue: the step skips it with no error
+  setup
+  fake_root
+  step "$file" AF_ROOT="$tmp/root"
+  check "$file: no dqueue: exits 0"              [ "$rc" = 0 ]
+  check "$file: no dqueue: the watchdog is linked" links_to "$tmp/$link" "$tmp/root/claude/skills/watchdog"
+  check "$file: no dqueue: no skill link"        [ ! -e "$tmp/$dq_link" -a ! -L "$tmp/$dq_link" ]
+  check "$file: no dqueue: no CLI link"          [ ! -e "$tmp/$dq_bin" -a ! -L "$tmp/$dq_bin" ]
   rm -rf "$tmp"
 
   # the old link into this clone goes; a foreign one stays with a warning

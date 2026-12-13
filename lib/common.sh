@@ -200,6 +200,15 @@ install_watchdog_skill() {
   elif [[ -e "$old" || -L "$old" ]]; then
     warn "$old exists and is not ours; leaving it."
   fi
+  # The decision queue (tools/dqueue): its skill and the `dqueue` CLI on PATH,
+  # only when this clone has them; else skip with no error.
+  if [[ -d "$AF_ROOT/claude/skills/dqueue" ]]; then
+    link_ours "$AF_ROOT/claude/skills/dqueue" "$skills/dqueue"
+  fi
+  if [[ -x "$AF_ROOT/tools/dqueue/bin/dqueue" ]]; then
+    run mkdir -p "$HOME/.local/bin"
+    link_ours "$AF_ROOT/tools/dqueue/bin/dqueue" "$HOME/.local/bin/dqueue"
+  fi
 }
 
 # Work skills: installed per work project, never in ~/.claude/skills (Nikita,

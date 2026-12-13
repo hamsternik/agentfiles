@@ -5,7 +5,7 @@ default if no answer, owner, status). Closed table: the first table after "## Cl
 status). A cell may hold an escaped pipe (\\|). Only the row that a command changes is written again.
 The item cell starts with the short title of the row: "**<title>** — <details>". An older row has no such prefix:
 its title comes from the start of the item (row_title) and the row is not rewritten.
-Standard library only, Python 3.9. Moved from the watchdog skill (scripts/dqueue.py) on 2026-12-02.
+Standard library only. Moved from the watchdog skill (scripts/dqueue.py) on 2026-12-02.
 """
 import datetime
 import re

@@ -1,16 +1,13 @@
-"""Use cases 32-35: the JSON form, the usage and file errors, the package API that watchdog.py uses, and the
-system Python 3.9 of SM."""
+"""Use cases 32-34: the JSON form, the usage and file errors, and the package API. Case 35 (the system Python 3.9)
+is replaced by the uv pin (test_config.UvPin, spec B1)."""
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from common import BIN, SHELF, TOOL, run
-
-SYSTEM_PYTHON = "/usr/bin/python3"
+from common import SHELF, TOOL, run
 
 
 class Base(unittest.TestCase):
@@ -37,7 +34,7 @@ class Json(Base):
 
 class Errors(Base):
     def test_33_usage_errors_are_exit_64(self):
-        for args in ((), ("--file", str(self.q)), ("--file", str(self.q), "nonsense"), ("list",)):
+        for args in ((), ("--file", str(self.q)), ("--file", str(self.q), "nonsense")):
             with self.subTest(args=args):
                 self.assertEqual(run(*args, cwd=self.root).returncode, 64)
 
@@ -65,23 +62,6 @@ class Api(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code, str(TOOL), *self.NAMES], text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "", "missing names")
-
-
-@unittest.skipUnless(os.access(SYSTEM_PYTHON, os.X_OK), "no /usr/bin/python3 on this machine")
-class PythonFloor(unittest.TestCase):
-    def test_35_every_file_compiles_on_the_system_python(self):
-        files = sorted(str(p) for p in (TOOL / "dqueue").rglob("*.py")) + [str(BIN)]
-        self.assertIn(str(TOOL / "dqueue" / "__init__.py"), files)
-        code = "import sys\nfor f in sys.argv[1:]: compile(open(f, encoding='utf-8').read(), f, 'exec')"
-        r = subprocess.run([SYSTEM_PYTHON, "-c", code, *files], text=True, capture_output=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_35_help_runs_on_the_system_python(self):
-        r = subprocess.run([SYSTEM_PYTHON, str(BIN), "--help"], text=True, capture_output=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        for word in ("--file", "--fresh", "--no-fresh", "--ssh", "list", "ref", "next-id", "add", "decide",
-                     "default", "close"):
-            self.assertIn(word, r.stdout)
 
 
 if __name__ == "__main__":
