@@ -12,26 +12,31 @@ The global flags `--file`, `--fresh`, `--no-fresh` and `--ssh` come before the c
 
 ## Queue file
 
-`--file F` (before the command) names the queue file. Without it, dqueue reads `.dqueue.toml` at the git root of the
-current folder:
+`--file F` (before the command) names the queue file. Without it, dqueue uses the one queue in `.dqueue/` at the git
+root of the current folder:
 
-```toml
-# Path of the queue file, relative to the git root.
-file = ".claude/docs/queue.md"
+```
+.dqueue/
+├── config.toml        # tracked; no keys now (strict: every key is an error)
+├── .gitignore         # tracked; `*.local.*`: every clone ignores the local files, no setup
+└── queue.md           # `dqueue init`: tracked, shared through git
+    queue.local.md     # `dqueue init --local-only`: ignored; this clone owns it
 ```
 
-Strict: `file` is required, a relative path that stays in the project; another key is an error. A missing or bad config
-is exit 1 with the fix; there is no silent default.
+One queue per clone: `queue.md` or `queue.local.md`, never both (both: exit 1). A missing directory, config or queue is
+exit 1 with the fix; there is no silent default.
 
-`dqueue init [--file PATH] [--local-only]` writes `.dqueue.toml` (default `file = ".claude/docs/queue.md"`) and the
-queue from `templates/queue.md`. It never overwrites: each file is `created` or `kept`. An existing config with another
-`file` than `--file` is exit 1. `--local-only` also adds `/.dqueue.toml` to `.git/info/exclude` (once), also on an
-existing config; the queue file is never excluded. Without the flag, `init` does not touch git.
+`dqueue init [--local-only]` writes the directory: the config, the ignore rule (added when an existing `.gitignore` has no
+`*.local.*` line) and the queue from `templates/queue.md`. It never overwrites: each file is `created`, `kept` or
+`updated` (the ignore rule). `init` never touches `.git/info/exclude`; it has no `--file`.
+
+A local-only queue has no upstream: a write never compares, and `--fresh` reads the local file, or with `--ssh HOST`
+the copy on HOST (`cat ~/<same path>`: the other machine's own queue).
 
 ## Run
 
 ```
-tools/dqueue/bin/dqueue init --local-only --file docs/decisions/queue.md
+tools/dqueue/bin/dqueue init [--local-only]                            # .dqueue/ at the git root
 tools/dqueue/bin/dqueue list                                           # open rows: D<nn> (title)  status  age
 tools/dqueue/bin/dqueue --file docs/decisions/queue.md list            # the same, with an explicit file
 tools/dqueue/bin/dqueue --file … --fresh [--ssh HOST] list --oldest-first

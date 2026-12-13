@@ -12,9 +12,10 @@ Reference: agentfiles `tools/dqueue/README.md` (commands, flags, file format, fr
 
 ## Find the queue
 
-`dqueue` finds the queue file by itself: `file` in `.dqueue.toml` at the git root. `--file PATH` (before the command) overrides it.
-If it stops with `no .dqueue.toml`, run what the error says: `dqueue init --file <queue path>`
-(add `--local-only` to keep the config out of git). `dqueue init` never overwrites a file.
+`dqueue` finds the queue by itself in `.dqueue/` at the git root: `queue.md` (shared, tracked) or `queue.local.md`
+(this clone only, ignored by `.dqueue/.gitignore`). `--file PATH` (before the command) overrides it.
+If it stops with `no .dqueue/`, run `dqueue init` (a shared queue) or `dqueue init --local-only` (this clone only).
+`dqueue init` never overwrites a file. Never both queue files in one clone.
 
 ## Commands
 

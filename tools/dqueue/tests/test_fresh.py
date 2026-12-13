@@ -266,5 +266,45 @@ class FreshWrite(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+
+# A2 (spec 6a): a local-only queue (.dqueue/queue.local.md, ignored by .dqueue/.gitignore) has no upstream. Each clone owns
+# its queue: a write never compares; --fresh reads the local file, or with --ssh HOST the copy on HOST.
+class LocalOnly(Base):
+    def setUp(self):
+        super().setUp()
+        d = self.local / ".dqueue"
+        d.mkdir()
+        (d / "config.toml").write_text("# dqueue\n")
+        (d / ".gitignore").write_text("*.local.*\n")
+        self.lq = d / "queue.local.md"
+        self.lq.write_text(BASE_TEXT)
+        self.newer_upstream()  # the tracked queue upstream changes: it must not matter for the local queue
+
+    def test_a_write_has_no_check_and_no_warning(self):
+        r = self.dq("decide", "D10", "yes", file=self.lq)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("queue:", r.stderr)
+        self.assertIn("decided 2026-11-26: yes", self.lq.read_text())
+
+    def test_fresh_without_ssh_reads_the_local_file(self):
+        r = self.dq("--fresh", "list", file=self.lq)
+        self.assertEqual(self.listed(r), ["D10", "D11"])
+        self.assertIn("queue: local-only queue", r.stderr)
+
+    def test_fresh_with_ssh_reads_the_copy_on_the_host(self):
+        self.fake_ssh(queue(row("D10", "2026-11-20", "first decision"), row("D20", "2026-11-25", "slave row")))
+        r = self.dq("--fresh", "list", ssh="host-x", file=self.lq)
+        self.assertEqual(self.listed(r), ["D10", "D20"])
+        self.assertIn("local-only queue, read over ssh host-x", r.stderr)
+        self.assertIn("~/local/.dqueue/queue.local.md", self.ssh_calls())
+        self.assertEqual(self.lq.read_text(), BASE_TEXT)
+
+    def test_fresh_with_a_failed_ssh_reads_the_local_file_with_a_warning(self):
+        self.fake_ssh(fail=True)
+        r = self.dq("--fresh", "list", ssh="host-x", file=self.lq)
+        self.assertEqual(self.listed(r), ["D10", "D11"])
+        self.assertIn("ssh host-x failed", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

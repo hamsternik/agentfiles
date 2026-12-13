@@ -1,9 +1,12 @@
-"""The project config .dqueue.toml: the git root, the queue path, and `dqueue init`.
+"""The project directory .dqueue/ at the git root: the config, the ignore rule, and one queue per clone; `dqueue init`.
 
-Queue discovery: --file (the CLI) > `file` in .dqueue.toml at the git root of the cwd > ConfigError. No silent default:
-a missing or bad config is an error that names the fix."""
-import json
-import os
+.dqueue/config.toml   tracked; no keys now (strict: every key is an error until a key is added)
+.dqueue/.gitignore    tracked; `*.local.*`: every clone ignores the local files with no setup
+.dqueue/queue.md      `dqueue init`: tracked, shared through git
+.dqueue/queue.local.md  `dqueue init --local-only`: ignored; each clone owns its queue
+
+Queue discovery: --file (the CLI) > the one queue file in .dqueue/ > ConfigError. No silent default: a missing or bad
+directory is an error that names the fix."""
 import shutil
 import subprocess
 import sys
@@ -14,12 +17,16 @@ try:
 except ModuleNotFoundError:  # Python < 3.11: run dqueue through uv (bin/dqueue pins the version)
     tomllib = None
 
-NAME = ".dqueue.toml"
-DEFAULT_FILE = ".claude/docs/queue.md"
-KEYS = ("file",)
+DIR = ".dqueue"
+CONFIG = "config.toml"
+IGNORE = ".gitignore"
+IGNORE_RULE = "*.local.*"
+SHARED = "queue.md"
+LOCAL = "queue.local.md"
+OLD_CONFIG = ".dqueue.toml"  # commit A (2026-12-13), replaced by .dqueue/
+KEYS = ()
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "queue.md"
-HEADER = """# dqueue: the decision queue of this project. `dqueue init --local-only` keeps this file out of git.
-# Path of the queue file, relative to the git root.
+CONFIG_TEXT = """# dqueue: the project config (tracked). No keys yet; a later machine-only setting goes into config.local.toml.
 """
 
 
@@ -27,94 +34,83 @@ class ConfigError(Exception):
     pass
 
 
-def _git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], text=True, capture_output=True)
-
-
 def git_root(cwd):
-    r = _git(cwd, "rev-parse", "--show-toplevel")
+    r = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], text=True, capture_output=True)
     if r.returncode:
         raise ConfigError("not in a git repo: give --file")
     return Path(r.stdout.strip()).resolve()
 
 
-def check_file(value):
-    """The `file` value: a relative path that stays in the project. Returns it unchanged."""
-    if not isinstance(value, str):
-        raise ConfigError(f'{NAME}: "file" must be a string')
-    if not value.strip():
-        raise ConfigError(f'{NAME}: "file" must not be empty')
-    if os.path.isabs(value):
-        raise ConfigError(f'{NAME}: "file" must be relative to the git root')
-    norm = os.path.normpath(value)
-    if norm == ".." or norm.startswith(".." + os.sep):
-        raise ConfigError(f'{NAME}: "file" must stay in the project')
-    return value
-
-
 def load(root):
     """The checked config of the git root `root` as a dict."""
-    path = Path(root) / NAME
+    d = Path(root) / DIR
+    if not d.is_dir():
+        old = f" ({OLD_CONFIG} is the old config: move the queue into {DIR}/)" if (Path(root) / OLD_CONFIG).exists() else ""
+        raise ConfigError(f"no {DIR}/ in {root}: run `dqueue init` (shared queue) or `dqueue init --local-only`{old}")
+    path = d / CONFIG
     if not path.is_file():
-        raise ConfigError(f"no {NAME} in {root}: run `dqueue init --file <queue path>`, or give --file")
+        raise ConfigError(f"no {DIR}/{CONFIG} in {root}: run `dqueue init` (it never overwrites)")
     if tomllib is None:
         raise ConfigError(f"Python {sys.version.split()[0]} has no tomllib: run dqueue through uv (bin/dqueue)")
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"{NAME}: {e}") from None
+        raise ConfigError(f"{DIR}/{CONFIG}: {e}") from None
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
-        raise ConfigError(f'{NAME}: unknown key "{unknown[0]}"')
-    if "file" not in data:
-        raise ConfigError(f'{NAME}: "file" is missing')
-    check_file(data["file"])
+        raise ConfigError(f'{DIR}/{CONFIG}: unknown key "{unknown[0]}"')
     return data
 
 
 def queue_path(cwd):
-    """The queue file of the project around `cwd`, from its config."""
+    """The one queue file of the project around `cwd`."""
     root = git_root(cwd)
-    return root / load(root)["file"]
+    load(root)
+    found = [root / DIR / n for n in (SHARED, LOCAL) if (root / DIR / n).is_file()]
+    if len(found) == 2:
+        raise ConfigError(f"two queues in {DIR}/: keep one ({SHARED} shared, or {LOCAL} for this clone only)")
+    if not found:
+        raise ConfigError(f"no queue in {DIR}/: run `dqueue init` or `dqueue init --local-only`")
+    return found[0]
 
 
-def _exclude(root, line):
-    """Add `line` to the repo's .git/info/exclude once. True when it was added."""
-    r = _git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
-    if r.returncode:
-        raise ConfigError(f"not a git repo: {root}")
-    f = Path(r.stdout.strip())
-    text = f.read_text() if f.exists() else ""
-    if line in text.splitlines():
-        return False
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with open(f, "a") as fh:
-        fh.write(("\n" if text and not text.endswith("\n") else "") + line + "\n")
-    return True
+def is_local(path):
+    """True for a local-only queue: the file name of a local file (`*.local.*`)."""
+    return ".local." in Path(path).name
 
 
-def init(cwd, file=None, local_only=False):
-    """Write the config and the queue (never overwrite). local_only: hide the config from git. Returns the lines."""
+def init(cwd, local_only=False):
+    """Write .dqueue/ (never overwrite; the ignore rule is added when it is missing). Returns the lines."""
     root = git_root(cwd)
-    cfg = root / NAME
+    d = root / DIR
+    want, other = (LOCAL, SHARED) if local_only else (SHARED, LOCAL)
+    if (d / other).exists():
+        raise ConfigError(f"one queue per clone: {DIR}/{other} exists")
+    d.mkdir(exist_ok=True)
     lines = []
+    cfg = d / CONFIG
     if cfg.exists():
-        current = load(root)["file"]
-        if file is not None and os.path.normpath(file) != os.path.normpath(current):
-            raise ConfigError(f"{NAME} already names {current}: edit it")
+        load(root)
         lines.append(f"kept     {cfg}")
     else:
-        current = check_file(file if file is not None else DEFAULT_FILE)
-        cfg.write_text(HEADER + f"file = {json.dumps(current)}\n")
+        cfg.write_text(CONFIG_TEXT)
         lines.append(f"created  {cfg}")
-    queue = root / current
+    ign = d / IGNORE
+    if not ign.exists():
+        ign.write_text(IGNORE_RULE + "\n")
+        lines.append(f"created  {ign}")
+    else:
+        text = ign.read_text()
+        if IGNORE_RULE in text.splitlines():
+            lines.append(f"kept     {ign}")
+        else:
+            ign.write_text(text + ("" if not text or text.endswith("\n") else "\n") + IGNORE_RULE + "\n")
+            lines.append(f"updated  {ign}")
+    queue = d / want
     if queue.exists():
         lines.append(f"kept     {queue}")
     else:
-        queue.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(TEMPLATE, queue)
         lines.append(f"created  {queue}")
-    if local_only and _exclude(root, "/" + NAME):
-        lines.append(f"excluded /{NAME}")
     return lines

@@ -41,6 +41,10 @@ skill_matches_cli() {
 }
 help="$(cli_help 2>&1)"
 check "the skill exists"                        [ -f "$skill" ]
+# The queue template is tool text: it names the dqueue CLI, never the old `watchdog.py queue` (removed 2026-12-13).
+names_no_watchdog() { ! grep -q 'watchdog\.py' "$1"; }
+check "the queue template names no watchdog.py" names_no_watchdog "$tool/templates/queue.md"
+check "the queue template names dqueue add"     grep -q "dqueue add" "$tool/templates/queue.md"
 check "the skill names only real commands and flags" skill_matches_cli
 
 [ "$fails" -eq 0 ] || { echo "$fails check(s) failed"; exit 1; }

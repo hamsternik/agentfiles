@@ -49,7 +49,7 @@ You are the one watchdog of {{PROJECT}}: the owner's inbox and router (rules.md,
 
 ## Decisions
 
-Queue: skill `dqueue` (`dqueue list`; it finds the file from `.dqueue.toml`; `dqueue init --local-only --file <path>` once per clone).
+Queue: skill `dqueue` (`dqueue list`; the queue is in `.dqueue/` at the git root; `dqueue init --local-only` once per clone).
 Inbox: skill `triage-inbox`, `project: "{{PROJECT}}"`, `type: decision`, `links.ref` = the D-id.
 
 ## Machines

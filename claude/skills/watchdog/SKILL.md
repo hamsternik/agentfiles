@@ -42,8 +42,8 @@ Run in a session whose folder is the project, on the machine where the watchdog 
    only what is still open: owned areas; the sessions table; status sources; the machines (2 or more: one watchdog per machine,
    and which one writes the queue); the queue path (`dqueue init`, section D); a report; the model (default
    Opus; Fable only on the owner's word); does the owner own the repo (if not: `init --local`).
-3. **Write the project part.** `python3 $W init [--local]`, then fill each section with Edit. The queue: `dqueue init --local-only
-   --file <path>` once in each clone (section D). `python3 $W public`: if `public`, write session titles and ids only (no
+3. **Write the project part.** `python3 $W init [--local]`, then fill each section with Edit. The queue: `dqueue init --local-only`
+   once in each clone (section D). `python3 $W public`: if `public`, write session titles and ids only (no
    employer, client or work names, no hostnames, no IPs, no emails). Show the owner the text and wait for his approval.
 4. **Commit** the project part only on the owner's word (never with `--local`); push only on the owner's word.
 5. **Start.** In Rex: `python3 $W start --model <m> --frontend rex` (the machine comes from the hostname; `--machine` overrides it). In the Desktop app:
@@ -74,8 +74,8 @@ successor retires this session (`$W retire`).
 ## D. Decision queue
 
 Rules 3 and 4 of `rules.md`. The queue file belongs to the skill `dqueue` and its CLI, not to this skill: read and change it
-only with `dqueue` (the guard refuses Edit and Write on it). `dqueue` finds the file from `.dqueue.toml` at the git root;
-if it stops with `no .dqueue.toml`, run `dqueue init --local-only --file <queue path>`. Exit codes: 0 ok, 1 not found, 2 refused, 64 usage.
+only with `dqueue` (the guard refuses Edit and Write on it). `dqueue` finds the queue in `.dqueue/` at the git root;
+if it stops with `no .dqueue/`, run `dqueue init --local-only` (this clone only) or `dqueue init` (shared through git). Exit codes: 0 ok, 1 not found, 2 refused, 64 usage.
 `A=~/.claude/inbox/af` (the Inbox, skill `triage-inbox`); with no Inbox on this machine, the queue row is enough.
 
 - **Ask the owner:** (1) `D=$(dqueue next-id)`. (2) `I=$($A inbox add --type decision --title "<title> — <question>" --ref $D
