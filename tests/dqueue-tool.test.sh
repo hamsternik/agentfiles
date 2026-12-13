@@ -5,7 +5,9 @@
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tool="$repo/tools/dqueue"
+plugin="$repo/tools/dqueue"                  # the plugin layout (spec 7): README, .gitignore, skills/dqueue/
+skill_dir="$plugin/skills/dqueue"
+tool="$skill_dir/scripts"                   # the CLI code: bin/, the package, tests/
 fails=0
 
 check() {  # check <name> <command...>
@@ -20,9 +22,9 @@ check "uv is installed"                         command -v uv
 check "runs with a short PATH (launchd, cron)"   env -i HOME="$HOME" PATH=/usr/bin:/bin "$tool/bin/dqueue" --help
 check "Python tests pass (Python $py)"          uv run --no-project --quiet --python "$py" python -m unittest discover -s "$tool/tests" -q
 
-# The skill (claude/skills/dqueue/SKILL.md) must not drift from the CLI: every
+# The skill (tools/dqueue/skills/dqueue/SKILL.md) must not drift from the CLI: every
 # `dqueue <command>` and every --flag that it names is in the CLI help.
-skill="${DQUEUE_SKILL:-$repo/claude/skills/dqueue/SKILL.md}"
+skill="${DQUEUE_SKILL:-$skill_dir/SKILL.md}"
 cli_help() {
   local c
   "$tool/bin/dqueue" --help
@@ -43,8 +45,11 @@ help="$(cli_help 2>&1)"
 check "the skill exists"                        [ -f "$skill" ]
 # The queue template is tool text: it names the dqueue CLI, never the old `watchdog.py queue` (removed 2026-12-13).
 names_no_watchdog() { ! grep -q 'watchdog\.py' "$1"; }
-check "the queue template names no watchdog.py" names_no_watchdog "$tool/templates/queue.md"
-check "the queue template names dqueue add"     grep -q "dqueue add" "$tool/templates/queue.md"
+check "the queue template names no watchdog.py" names_no_watchdog "$skill_dir/templates/queue.md"
+check "the queue template names dqueue add"     grep -q "dqueue add" "$skill_dir/templates/queue.md"
+check "the plugin has its README"              [ -f "$plugin/README.md" ]
+check "the plugin has its .gitignore"          grep -qx "__pycache__/" "$plugin/.gitignore"
+check "no old skill folder"                     [ ! -e "$repo/claude/skills/dqueue" ]
 check "the skill names only real commands and flags" skill_matches_cli
 
 [ "$fails" -eq 0 ] || { echo "$fails check(s) failed"; exit 1; }

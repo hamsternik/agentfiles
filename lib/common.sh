@@ -200,14 +200,28 @@ install_watchdog_skill() {
   elif [[ -e "$old" || -L "$old" ]]; then
     warn "$old exists and is not ours; leaving it."
   fi
-  # The decision queue (tools/dqueue): its skill and the `dqueue` CLI on PATH,
-  # only when this clone has them; else skip with no error.
-  if [[ -d "$AF_ROOT/claude/skills/dqueue" ]]; then
-    link_ours "$AF_ROOT/claude/skills/dqueue" "$skills/dqueue"
+  # The decision queue (tools/dqueue, plugin layout): its skill and the `dqueue`
+  # CLI on PATH, only when this clone has them; else skip with no error. A link
+  # to the path before the plugin layout (2026-12-13) is replaced.
+  local dq="$AF_ROOT/tools/dqueue/skills/dqueue"
+  if [[ -d "$dq" ]]; then
+    relink_old "$AF_ROOT/claude/skills/dqueue" "$skills/dqueue"
+    link_ours "$dq" "$skills/dqueue"
   fi
-  if [[ -x "$AF_ROOT/tools/dqueue/bin/dqueue" ]]; then
+  if [[ -x "$dq/scripts/bin/dqueue" ]]; then
     run mkdir -p "$HOME/.local/bin"
-    link_ours "$AF_ROOT/tools/dqueue/bin/dqueue" "$HOME/.local/bin/dqueue"
+    relink_old "$AF_ROOT/tools/dqueue/bin/dqueue" "$HOME/.local/bin/dqueue"
+    link_ours "$dq/scripts/bin/dqueue" "$HOME/.local/bin/dqueue"
+  fi
+}
+
+# Remove <target> when it is a link to <old src> (a path of this clone that
+# moved); link_ours then makes the new link. Any other file stays.
+relink_old() {  # relink_old <old src> <target>
+  local old="$1" target="$2"
+  if [[ -L "$target" && "$(readlink "$target")" == "$old" ]]; then
+    run rm "$target"
+    [[ "$AF_DRY_RUN" == 1 ]] || ok "Removed the old link $target -> $old"
   fi
 }
 

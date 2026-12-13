@@ -4,11 +4,23 @@ The decision queue file of a project: parse it, change its rows, and check that 
 when two machines share it through git. Standard library only. The launcher runs through `uv` on the Python that its
 header pins (`requires-python = "==3.15.*"`); uv downloads that Python when it is missing.
 
-Users: any human or agent through the CLI (skill `dqueue`, agentfiles `claude/skills/dqueue`), the watchdog skill, and
+Users: any human or agent through the CLI (skill `dqueue`, `skills/dqueue/SKILL.md` here), the watchdog skill, and
 shelf-crawl `status.py` (the CLI, `--file … --fresh [--ssh HOST] list --oldest-first`).
 
 The global flags `--file`, `--fresh`, `--no-fresh` and `--ssh` come before the command:
 `dqueue --file F --fresh list`, not `dqueue --file F list --fresh` (that one is a usage error, exit 64).
+
+## Layout
+
+```
+tools/dqueue/
+├── README.md               # this file
+├── .gitignore
+└── skills/dqueue/
+    ├── SKILL.md            # the skill (linked to ~/.claude/skills/dqueue by install_watchdog_skill)
+    ├── templates/queue.md  # the queue that `dqueue init` writes
+    └── scripts/            # the CLI: bin/dqueue (linked to ~/.local/bin/dqueue), the package dqueue/, tests/
+```
 
 ## Queue file
 
@@ -36,21 +48,21 @@ the copy on HOST (`cat ~/<same path>`: the other machine's own queue).
 ## Run
 
 ```
-tools/dqueue/bin/dqueue init [--local-only]                            # .dqueue/ at the git root
-tools/dqueue/bin/dqueue list                                           # open rows: D<nn> (title)  status  age
-tools/dqueue/bin/dqueue --file docs/decisions/queue.md list            # the same, with an explicit file
-tools/dqueue/bin/dqueue --file … --fresh [--ssh HOST] list --oldest-first
-tools/dqueue/bin/dqueue --file … list --all | --json
-tools/dqueue/bin/dqueue --file … ref D80 D84                           # D80 (title), D84 (title)
-tools/dqueue/bin/dqueue --file … next-id
-tools/dqueue/bin/dqueue --file … add --title "<at most 8 words>" --item TEXT --default TEXT [--scope S] [--owner O]
-tools/dqueue/bin/dqueue --file … decide D80 "answer"
-tools/dqueue/bin/dqueue --file … default D80                           # refused before 2 h or with a "none" default
-tools/dqueue/bin/dqueue --file … close                                 # rows done > 7 days ago go to "## Closed"
+dqueue init [--local-only]                            # .dqueue/ at the git root
+dqueue list                                           # open rows: D<nn> (title)  status  age
+dqueue --file docs/decisions/queue.md list            # the same, with an explicit file
+dqueue --file … --fresh [--ssh HOST] list --oldest-first
+dqueue --file … list --all | --json
+dqueue --file … ref D80 D84                           # D80 (title), D84 (title)
+dqueue --file … next-id
+dqueue --file … add --title "<at most 8 words>" --item TEXT --default TEXT [--scope S] [--owner O]
+dqueue --file … decide D80 "answer"
+dqueue --file … default D80                           # refused before 2 h or with a "none" default
+dqueue --file … close                                 # rows done > 7 days ago go to "## Closed"
 ```
 
-The launcher finds its package by its own path; a link to it works. Library: put `tools/dqueue` on `sys.path`, then
-`import dqueue` (`$DQUEUE_HOME` in watchdog.py).
+The launcher finds its package by its own path; a link to it works. Library: put `tools/dqueue/skills/dqueue/scripts` on `sys.path`, then
+`import dqueue`. shelf-crawl `status.py` runs the CLI: `$DQUEUE_HOME/bin/dqueue` (tests), else `dqueue` on PATH.
 
 - Exit codes: 0 ok, 1 not found or file error, 2 refused, 64 usage.
 - Age: `<n> h` under 24 h, `<n> d` from 24 h (rounded down), `?` for no date.
@@ -70,5 +82,5 @@ with the short title: `**<title>** — <details>`; an older row gets its title f
 
 ## Tests
 
-`uv run --no-project --python 3.15 python -m unittest discover -s tests` in this folder (or `make test` in the repo root). Use cases: the plan
+`uv run --no-project --python 3.15 python -m unittest discover -s skills/dqueue/scripts/tests` in this folder (or `make test` in the repo root). Use cases: the plan
 `docs/local/decision-queue-tool-plan-20261202.md` of shelf-crawl (cases 1–37).

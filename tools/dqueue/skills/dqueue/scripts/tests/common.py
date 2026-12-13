@@ -1,4 +1,4 @@
-"""Shared helpers of the dqueue tests. Run all tests: python3 -m unittest discover -s tests (in tools/dqueue).
+"""Shared helpers of the dqueue tests. Run all tests: python3 -m unittest discover -s tests (in tools/dqueue/skills/dqueue/scripts).
 
 Use cases: shelf-crawl docs/local/decision-queue-tool-plan-20261202.md (the chat list of 2026-12-02, cases 1-37).
 Every case runs the CLI bin/dqueue in a child process; the clock is DQUEUE_NOW."""

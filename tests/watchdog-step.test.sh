@@ -56,9 +56,11 @@ link="home/.claude/skills/watchdog"
 src="$repo/claude/skills/watchdog"
 old="home/.claude/skills/start-project-watchdog"
 dq_link="home/.claude/skills/dqueue"
+dq_skill_src="$repo/tools/dqueue/skills/dqueue"
+dq_bin_src="$repo/tools/dqueue/skills/dqueue/scripts/bin/dqueue"
 dq_bin="home/.local/bin/dqueue"
 
-fake_root() {  # $tmp/root: this clone through links, with no claude/skills/dqueue and no tools/
+fake_root() {  # $tmp/root: this clone through links, with no tools/ (no dqueue)
   local e
   mkdir -p "$tmp/root/claude/skills"
   for e in "$repo"/* "$repo"/.[!.]*; do
@@ -74,12 +76,28 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   check "$file: exits 0"                         [ "$rc" = 0 ]
   check "$file: links the skill"                 links_to "$tmp/$link" "$src"
   check "$file: the CLI runs through the link"   [ -x "$tmp/$link/scripts/watchdog.py" ]
-  check "$file: links the dqueue skill"          links_to "$tmp/$dq_link" "$repo/claude/skills/dqueue"
-  check "$file: links the dqueue CLI"            links_to "$tmp/$dq_bin" "$repo/tools/dqueue/bin/dqueue"
+  check "$file: links the dqueue skill"          links_to "$tmp/$dq_link" "$dq_skill_src"
+  check "$file: links the dqueue CLI"            links_to "$tmp/$dq_bin" "$dq_bin_src"
   step "$file"
   check "$file: a second run exits 0"            [ "$rc" = 0 ]
   check "$file: a second run keeps the link"     links_to "$tmp/$link" "$src"
-  check "$file: a second run keeps the dqueue CLI" links_to "$tmp/$dq_bin" "$repo/tools/dqueue/bin/dqueue"
+  check "$file: a second run keeps the dqueue CLI" links_to "$tmp/$dq_bin" "$dq_bin_src"
+  rm -rf "$tmp"
+
+  # links to the paths before the plugin layout (commit C) are replaced; a foreign link stays
+  setup
+  mkdir -p "$tmp/home/.local/bin"
+  ln -s "$repo/claude/skills/dqueue" "$tmp/$dq_link"
+  ln -s "$repo/tools/dqueue/bin/dqueue" "$tmp/$dq_bin"
+  step "$file"
+  check "$file: old dqueue skill link replaced"  links_to "$tmp/$dq_link" "$dq_skill_src"
+  check "$file: old dqueue CLI link replaced"    links_to "$tmp/$dq_bin" "$dq_bin_src"
+  rm -rf "$tmp"
+  setup
+  mkdir -p "$tmp/home/.local/bin"
+  ln -s "/elsewhere/dqueue" "$tmp/$dq_bin"
+  step "$file"
+  check "$file: a foreign dqueue CLI link stays" links_to "$tmp/$dq_bin" "/elsewhere/dqueue"
   rm -rf "$tmp"
 
   # a clone with no dqueue: the step skips it with no error

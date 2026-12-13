@@ -25,7 +25,7 @@ SHARED = "queue.md"
 LOCAL = "queue.local.md"
 OLD_CONFIG = ".dqueue.toml"  # commit A (2026-12-13), replaced by .dqueue/
 KEYS = ()
-TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "queue.md"
+TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "queue.md"  # skills/dqueue/templates/
 CONFIG_TEXT = """# dqueue: the project config (tracked). No keys yet; a later machine-only setting goes into config.local.toml.
 """
 

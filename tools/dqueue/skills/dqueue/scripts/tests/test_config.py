@@ -138,7 +138,7 @@ class Init(Repo):
         for name in ("config.toml", ".gitignore", "queue.md"):
             self.assertIn(f"created  {self.d / name}", r.stdout)
         self.assertEqual((self.d / ".gitignore").read_text(), "*.local.*\n")
-        self.assertEqual((self.d / "queue.md").read_text(), (TOOL / "templates" / "queue.md").read_text())
+        self.assertEqual((self.d / "queue.md").read_text(), (TOOL.parent / "templates" / "queue.md").read_text())
         status = self.git_status()
         for name in ("config.toml", ".gitignore", "queue.md"):
             self.assertIn(f"{DIR}/{name}", status)
