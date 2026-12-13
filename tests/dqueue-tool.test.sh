@@ -17,6 +17,7 @@ py="$(sed -n 's/^# requires-python = "==\(.*\)\.\*"$/\1/p' "$tool/bin/dqueue")"
 check "launcher is executable"                  [ -x "$tool/bin/dqueue" ]
 check "launcher pins a Python"                  [ -n "$py" ]
 check "uv is installed"                         command -v uv
+check "runs with a short PATH (launchd, cron)"   env -i HOME="$HOME" PATH=/usr/bin:/bin "$tool/bin/dqueue" --help
 check "Python tests pass (Python $py)"          uv run --no-project --quiet --python "$py" python -m unittest discover -s "$tool/tests" -q
 
 # The skill (claude/skills/dqueue/SKILL.md) must not drift from the CLI: every

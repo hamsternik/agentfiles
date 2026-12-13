@@ -216,7 +216,11 @@ class UvPin(unittest.TestCase):
 
     def test_launcher_runs_through_uv_with_python_3_15(self):
         text = (TOOL / "bin" / "dqueue").read_text()
-        self.assertTrue(text.startswith("#!/usr/bin/env -S uv run --script\n"), text.splitlines()[0])
+        first = text.splitlines()[0]
+        self.assertTrue(first.startswith("#!/usr/bin/env -S ") and first.endswith(" uv run --script"), first)
+        # a short PATH (launchd, cron, hooks) still finds a Homebrew or user uv
+        for d in ("/opt/homebrew/bin", "/usr/local/bin", "${HOME}/.local/bin"):
+            self.assertIn(d, first)
         self.assertIn("# /// script\n# requires-python = \"==3.15.*\"\n# dependencies = []\n# ///\n", text)
 
 
