@@ -48,14 +48,15 @@ class Repo:
             lines = dict(l.split(" ", 1) for l in block.splitlines() if " " in l)
             if lines.get("branch") == "refs/heads/main":
                 self.main_checkout = Path(lines["worktree"])
-        if self.main_checkout is None:
-            raise Refused("no checkout has the branch main")
+        # the folder of the repo (the first worktree): the base of .claude/worktrees/ and of the git commands. A
+        # checkout on main is not needed: another session may have left the shared checkout on its own branch.
+        self.root = Path(git(cwd, "worktree", "list", "--porcelain").split("\n", 1)[0].split(" ", 1)[1])
 
     def dir(self, slug):
         return self.common / "pipelinev2" / slug
 
     def worktree(self, slug):
-        return self.main_checkout / ".claude" / "worktrees" / slug
+        return self.root / ".claude" / "worktrees" / slug
 
     def load(self, slug, name="state.json"):
         p = self.dir(slug) / name
@@ -72,16 +73,16 @@ class Repo:
         return s
 
     def sha(self, ref):
-        return git(self.main_checkout, "rev-parse", ref)
+        return git(self.root, "rev-parse", ref)
 
 
 def cmd_start(repo, a):
     branch = f"fix/{a.slug}"
     wt = repo.worktree(a.slug)
-    if repo.load(a.slug) or wt.exists() or git(repo.main_checkout, "branch", "--list", branch):
+    if repo.load(a.slug) or wt.exists() or git(repo.root, "branch", "--list", branch):
         raise Refused(f"'{a.slug}' exists (state, folder {wt} or branch {branch})")
     base = repo.sha("main")
-    git(repo.main_checkout, "worktree", "add", "-q", str(wt), "-b", branch, base)
+    git(repo.root, "worktree", "add", "-q", str(wt), "-b", branch, base)
     repo.save(a.slug, {"slug": a.slug, "branch": branch, "worktree": str(wt), "builder": a.by, "base": base,
                        "started": now(), "repro": None, "suites": []})
     print(f"started {a.slug}: {wt} on {branch} from main {base[:7]}")
@@ -118,9 +119,9 @@ def run_in(checkout, cmd, log):
 def checkout(repo, slug, name, sha):
     path = repo.dir(slug) / name
     if path.exists():
-        git(repo.main_checkout, "worktree", "remove", "--force", str(path), check=False)
+        git(repo.root, "worktree", "remove", "--force", str(path), check=False)
         shutil.rmtree(path, ignore_errors=True)
-    git(repo.main_checkout, "worktree", "add", "-q", "--detach", str(path), sha)
+    git(repo.root, "worktree", "add", "-q", "--detach", str(path), sha)
     return path
 
 
@@ -140,7 +141,7 @@ def cmd_verify(repo, a):
     branch_co = checkout(repo, a.slug, "run-branch", branch_sha)
     try:
         for f in s["repro"]["files"]:
-            blob = subprocess.run(["git", "show", f"{branch_sha}:{f}"], cwd=str(repo.main_checkout),
+            blob = subprocess.run(["git", "show", f"{branch_sha}:{f}"], cwd=str(repo.root),
                                   capture_output=True, check=True).stdout
             (main_co / f).parent.mkdir(parents=True, exist_ok=True)
             (main_co / f).write_bytes(blob)
@@ -158,7 +159,7 @@ def cmd_verify(repo, a):
                 reasons.append(f"suite {i} fails on the branch (exit {code}): {' '.join(cmd)}")
     finally:
         for co in (main_co, branch_co):
-            git(repo.main_checkout, "worktree", "remove", "--force", str(co), check=False)
+            git(repo.root, "worktree", "remove", "--force", str(co), check=False)
     v = {"slug": a.slug, "result": "fail" if reasons else "pass", "reasons": reasons, "verifier": a.verifier,
          "verifier_session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "builder": s["builder"],
          "scenario": a.scenario, "main_sha": main_sha, "branch_sha": branch_sha, "time": now(),
@@ -199,7 +200,23 @@ def cmd_merge(repo, a):
         raise Refused(f"{s['branch']} moved after the verdict: verify again")
     if repo.sha("main") != v["main_sha"]:
         raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+    temp = None
     mc = repo.main_checkout
+    if mc is None:                                   # no checkout on main: merge in a temporary one, then remove it
+        temp = repo.dir(a.slug) / "merge-main"
+        if temp.exists():
+            git(repo.root, "worktree", "remove", "--force", str(temp), check=False)
+            shutil.rmtree(temp, ignore_errors=True)
+        git(repo.root, "worktree", "add", "-q", str(temp), "main")
+        mc = temp
+    try:
+        return merge_in(repo, a, s, v, mc)
+    finally:
+        if temp is not None:
+            git(repo.root, "worktree", "remove", "--force", str(temp), check=False)
+
+
+def merge_in(repo, a, s, v, mc):
     upstream = git(mc, "rev-parse", "--abbrev-ref", "main@{upstream}", check=False)
     upstream = upstream.stdout.strip() if upstream.returncode == 0 else ""
     if upstream:
