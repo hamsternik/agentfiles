@@ -59,6 +59,10 @@ dq_link="home/.claude/skills/dqueue"
 dq_skill_src="$repo/tools/dqueue/skills/dqueue"
 dq_bin_src="$repo/tools/dqueue/skills/dqueue/scripts/bin/dqueue"
 dq_bin="home/.local/bin/dqueue"
+pv_link="home/.claude/skills/pipelinev2"
+pv_skill_src="$repo/tools/pipelinev2/skills/pipelinev2"
+pv_bin_src="$repo/tools/pipelinev2/skills/pipelinev2/scripts/bin/pipelinev2"
+pv_bin="home/.local/bin/pipelinev2"
 
 fake_root() {  # $tmp/root: this clone through links, with no tools/ (no dqueue)
   local e
@@ -78,10 +82,13 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   check "$file: the CLI runs through the link"   [ -x "$tmp/$link/scripts/watchdog.py" ]
   check "$file: links the dqueue skill"          links_to "$tmp/$dq_link" "$dq_skill_src"
   check "$file: links the dqueue CLI"            links_to "$tmp/$dq_bin" "$dq_bin_src"
+  check "$file: links the pipelinev2 skill"      links_to "$tmp/$pv_link" "$pv_skill_src"
+  check "$file: links the pipelinev2 CLI"        links_to "$tmp/$pv_bin" "$pv_bin_src"
   step "$file"
   check "$file: a second run exits 0"            [ "$rc" = 0 ]
   check "$file: a second run keeps the link"     links_to "$tmp/$link" "$src"
   check "$file: a second run keeps the dqueue CLI" links_to "$tmp/$dq_bin" "$dq_bin_src"
+  check "$file: a second run keeps the pipelinev2 CLI" links_to "$tmp/$pv_bin" "$pv_bin_src"
   rm -rf "$tmp"
 
   # links to the paths before the plugin layout (commit C) are replaced; a foreign link stays
