@@ -71,7 +71,10 @@ is `watchdog (<project>:<master|slave>)`, even when this session has another nam
 - `python3 $W retire --session <old> --caller <new> --frontend rex` is a dry run; add `--yes` to act. Terminal and Desktop
   print the 2 lines to type into the old session. In Rex, retire types only when the old session is idle and its input box is empty;
   else it stops with exit 11 and leaves the box as it is (it can hold the owner's unsent words). Run it again when the pane is free,
-  also after a partial retire (a `deprecated …` name: only `/exit` is typed).
+  also after a partial retire (a `deprecated …` name: only `/exit` is typed). It types nothing into a pane that does not run
+  the old session id (a sessions file with a `parkedJobId`, or another session in the pane): exit 12.
+- A background old session (`claude --bg`): claude cannot rename it. With `--yes` (Rex or Desktop) retire renames its own Rex
+  window `archived-<label>` (when one has its label and runs no other session), then runs `claude stop <short id>`.
 
 ## D. Decision queue
 

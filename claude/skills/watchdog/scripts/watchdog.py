@@ -62,6 +62,10 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>.
            It types only when the session is idle and its input box is empty, and presses Enter only when the box
            holds exactly the command; else it stops (exit 11). Run it again after a partial retire.
+           It types only into a pane that runs the session: a sessions file with a parkedJobId (the conversation
+           moved to a background job) or a pane that now runs another session id: nothing typed (exit 12).
+           A background session (`claude --bg`): no /rename (claude cannot rename it); its own Rex window (the label
+           of restore, no other live session in it) is renamed archived-<label>, then `claude stop <short id>`.
   init     [--local]
            the project part from the template (never overwrites); --local: git-exclude it.
            The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
@@ -87,7 +91,7 @@ Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the projec
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
   10 the background-work menu and the successor may be its child (nothing chosen), 11 the session is busy or its
-  input box is not empty, 64 usage; a failed rex call: its code.
+  input box is not empty, 12 the pane does not run the session, 64 usage; a failed rex call: its code.
 Env: WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
 """
 
@@ -217,6 +221,19 @@ def live_pid(session, folder=None):
 
 def live_by_session(folder=None):
     return {d.get("sessionId"): d for d in live_entries(folder)}
+
+
+def live_by_pid(pid, folder=None):
+    """The live sessions entry of this pid, read now, or None."""
+    for d in live_entries(folder):
+        if d["pid"] == pid:
+            return d
+    return None
+
+
+def is_background(entry):
+    """True for a `claude --bg` session: kind "bg" in its sessions file ("background" in `claude agents --json`)."""
+    return entry.get("kind") in ("bg", "background") or bool(entry.get("jobId"))
 
 
 # ---- transcripts ---------------------------------------------------------------------------------------------------
@@ -600,6 +617,10 @@ def cmd_retire(a):
         return _err(f"session {a.session} still runs as {target.get('name')!r}", 6)
     if target is None:
         return _err(f"session {a.session} is not running", 2)
+    if target.get("parkedJobId"):  # the sessions file is old: the pane of this pid runs another conversation now
+        return _err(f"session {a.session} moved to the background job {target['parkedJobId']}: pid {target['pid']} "
+                    f"runs another conversation now; nothing typed. Retire the session of that job (claude agents "
+                    f"--json)", 12)
     name = target.get("name") or ""
     renamed = name.startswith("deprecated ")  # a partial retire: only /exit is left
     old_name = name[len("deprecated "):] if renamed else name
@@ -629,13 +650,27 @@ def cmd_retire(a):
     ready = [d for d in succ if (context.cache_dir() / f"{d.get('sessionId')}.ready").exists()]
     if not ready:
         return _err(f"the successor {succ[0].get('name')!r} is not ready: it must run `watchdog.py ready` first", 2)
+    data = {"session": a.session, "pid": target["pid"], "name": name,
+            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid")}
+    if is_background(target):  # no pane to type into, and claude cannot rename a bg session: stop it
+        job = target.get("jobId") or a.session[:8]
+        ids = [a.session] + [m.group(0)[2:] for m in [SUFFIX.search(old_name)] if m]
+        data.update({"background": True, "job": job, "new_name": name, "type": [], "title": title,
+                     "window_ids": sorted(set(i[:8] for i in ids))})
+        _out(a, data, f"retire {name} (pid {target['pid']}): a background session: run `claude stop {job}`")
+        return 0
     new_name = name if renamed else f"deprecated {name or a.session[:8]}"
     lines = ([] if renamed else [f"/rename {new_name}"]) + ["/exit"]
-    data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": new_name,
-            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid"), "type": lines}
+    data.update({"new_name": new_name, "type": lines})
     steps_text = ", then ".join(f"`{x}`, Enter" for x in lines)
     _out(a, data, f"retire {name} (pid {target['pid']}): type {steps_text}")
     return 0
+
+
+def _claude_stop(job):
+    """`claude stop <short id>` (the full uuid gives "No session matching"); its exit code."""
+    print("+ claude stop " + job, file=sys.stderr)
+    return subprocess.run(["claude", "stop", job]).returncode
 
 
 def _git_project(a):
@@ -802,7 +837,11 @@ def _launch(a):
         return steps.retire(launcher, d, a.yes, verified=lambda: is_retired(a.session), alive=_alive, descends=descends,
                             status=lambda: live_by_session().get(a.session, {}).get("status"),
                             verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
-                            exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30))
+                            exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30),
+                            entry=live_by_pid, stop=_claude_stop,
+                            sessions=lambda: {e["pid"]: e.get("sessionId") for e in live_entries()},
+                            match=lambda label: any(old_window_label(label, d.get("title", ""), i)
+                                                    for i in d.get("window_ids", [])))
     except RexError as e:
         return _err(str(e), e.code)
 

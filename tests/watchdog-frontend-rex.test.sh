@@ -139,6 +139,10 @@ case "$1" in
       rename) : ;;
     esac ;;
   block) pid="$(grep "^$blk " "$st/pids" | cut -d' ' -f2)"
+         if [ -n "$pid" ] && [ -n "${FAKE_PANE_SWITCH:-}" ]; then  # the pane now runs another conversation
+           /usr/bin/jq -c --arg s "$FAKE_PANE_SWITCH" '.sessionId = $s' "$HANDOFF_SESSIONS_DIR/$pid.json" > "$st/e.tmp"
+           mv "$st/e.tmp" "$HANDOFF_SESSIONS_DIR/$pid.json"
+         fi
          if [ -n "$pid" ]; then printf '{"child":{"pid":%s,"argv0":"claude"}}\n' "$pid"
          else printf '{"last_exit":{"exit_code":0}}\n'; fi ;;  # an ended pane: no child
   send) python3 "$st/sim.py" type "$blk" "$last" ;;
@@ -549,6 +553,145 @@ setup; any_old "$T #aaaaaaaa"
 python3 "$st/sim.py" spawn "$NEW_ID" "watchdog (other:master) #bbbbbbbb" "$PROJECT" > /dev/null; : > "$st/cache/$NEW_ID.ready"
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --project-dir "$PROJECT" --yes
 check "43b another project's watchdog: exit 2"     [ "$rc" = 2 ]
+teardown
+
+# 44-48: the old session is a Claude background session (`claude --bg`), or its pane runs another conversation
+# (2026-12-14: shelf-crawl 455dbe02 ran as bg -> exit 9; a pane with a parkedJobId got /rename for the wrong session)
+fake_claude() {  # a fake `claude` on PATH: logs to $st/claude-log; `stop <short id>` ends the bg job of that id
+  cat > "$st/bin/claude" <<'SH'
+#!/bin/bash
+st="$FAKE_REX_DIR"
+printf '%s\n' "$*" >> "$st/claude-log"
+printf 'claude %s\n' "$*" >> "$st/log"   # in the Rex log too: the order of window rename and stop
+if [ "$1" = stop ]; then
+  for f in "$HANDOFF_SESSIONS_DIR"/*.json; do
+    if [ "$(/usr/bin/jq -r '.jobId // empty' "$f")" = "$2" ]; then kill "$(/usr/bin/jq -r .pid "$f")"; echo "Stopped $2"; exit 0; fi
+  done
+  echo "No session matching $2" >&2; exit 1
+fi
+SH
+  chmod +x "$st/bin/claude"
+}
+claude_logged() { grep -qxF -- "$1" "$st/claude-log" 2>/dev/null; }
+not_claude_logged() { ! grep -qF -- "$1" "$st/claude-log" 2>/dev/null; }
+bg_old() {  # bg_old: the old session runs as `claude --bg` (no pane); the successor runs in block B2
+  pair ready
+  /usr/bin/jq -c '. + {kind: "bg", jobId: "aaaaaaaa"}' "$HANDOFF_SESSIONS_DIR/$old_pid.json" > "$st/e.tmp"
+  mv "$st/e.tmp" "$HANDOFF_SESSIONS_DIR/$old_pid.json"
+  printf 'block:B2 %s\n' "$new_pid" > "$st/pids"
+  fake_claude
+}
+only_successor_window() {  # the bg session has no Rex window of its own
+  printf '{"windows":[{"window_id":"window:W2","label":"watchdog-master-bbbbbbbb","layers":[{"blocks":[{"block_id":"block:B2"}]}]}]}\n' > "$st/rex-windows.json"
+}
+b1_runs() {  # b1_runs attach|other: block B1 (window W1) runs `claude attach` (a pid with no sessions entry), or
+             # another live Claude session (a pid with an entry of another session id)
+  local p
+  if [ "$1" = attach ]; then
+    p="$(python3 "$st/sim.py" spawn "attach-only" "" "$PROJECT")"; rm "$HANDOFF_SESSIONS_DIR/$p.json"
+  else
+    p="$(python3 "$st/sim.py" spawn "eeeeeeee-1111-2222-3333-444444444444" "another task" "$PROJECT")"
+  fi
+  printf 'block:B1 %s\n' "$p" >> "$st/pids"
+}
+
+# 44. a bg session, idle, with no Rex window: the dry run prints the plan; --yes stops it by the short id (no
+# window rename); --verify then says retired
+setup; bg_old; only_successor_window
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex
+check "44 bg dry run: exits 0"                  [ "$rc" = 0 ]
+check "44 bg dry run: prints claude stop"       grep -qF "claude stop aaaaaaaa" <<< "$out"
+check "44 bg dry run: no claude call"           [ ! -s "$st/claude-log" ]
+check "44 bg dry run: the old pid runs"         kill -0 "$old_pid"
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "44 bg retire: exits 0"                   [ "$rc" = 0 ]
+check "44 bg retire: claude stop <short id>"    claude_logged "stop aaaaaaaa"
+check "44 bg retire: types nothing"             not_logged "^(send|send-key) "
+check "44 bg retire: the old pid is gone"       pid_gone "$old_pid"
+check "44 bg retire: the successor still runs"  kill -0 "$new_pid"
+check "44 bg retire: no window rename"          not_logged "^window rename "
+run retire --session "$OLD_ID" --verify
+check "44 bg verify: retired"                   grep -qF "retired $OLD_ID" <<< "$out"
+teardown
+
+# 44b. a bg session with its own Rex window (W1, label of the restore rule; its pane ended): rename the window
+# archived-<label>, then claude stop
+setup; bg_old
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex
+check "44b own window dry run: names it"        grep -qF "archived-watchdog-master-aaaaaaaa" <<< "$out"
+check "44b own window dry run: no rename"       not_logged "^window rename "
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "44b own window: exits 0"                 [ "$rc" = 0 ]
+check "44b own window: renames the window"       logged "window rename -s session:s1 window:W1 archived-watchdog-master-aaaaaaaa"
+check "44b own window: claude stop"             claude_logged "stop aaaaaaaa"
+check "44b own window: rename before stop"      order "window rename -s session:s1 window:W1" "claude stop aaaaaaaa"
+check "44b own window: the successor's window kept" not_logged "window:W2 archived"
+check "44b own window: types nothing"           not_logged "^(send|send-key) "
+check "44b own window: the old pid is gone"     pid_gone "$old_pid"
+teardown
+
+# 44c. the window runs `claude attach <id>` of the same bg session: still its own window
+setup; bg_old; b1_runs attach
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "44c attach pane: exits 0"                [ "$rc" = 0 ]
+check "44c attach pane: renames the window"     logged "window rename -s session:s1 window:W1 archived-watchdog-master-aaaaaaaa"
+check "44c attach pane: claude stop"            claude_logged "stop aaaaaaaa"
+check "44c attach pane: types nothing"          not_logged "^(send|send-key) "
+teardown
+
+# 44d. the window with its label now runs another Claude session: no window rename, stop only, one line names it
+setup; bg_old; b1_runs other
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "44d other session in window: exits 0"    [ "$rc" = 0 ]
+check "44d other session in window: no rename"  not_logged "^window rename "
+check "44d other session in window: names it"   grep -qF "watchdog-master-aaaaaaaa" <<< "$out"
+check "44d other session in window: stop"       claude_logged "stop aaaaaaaa"
+check "44d other session in window: types nothing" not_logged "^(send|send-key) "
+teardown
+
+# 45. a bg session, busy: exit 11, nothing changed
+setup; bg_old; status_of_old busy
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "45 bg busy: exit 11"                     [ "$rc" = 11 ]
+check "45 bg busy: no claude call"              [ ! -s "$st/claude-log" ]
+check "45 bg busy: the old pid runs"            kill -0 "$old_pid"
+teardown
+
+# 46. a Rex pane session: no change (no claude call; the steps of 28)
+setup; pair ready; fake_claude
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "46 pane: exits 0"                        [ "$rc" = 0 ]
+check "46 pane: no claude call"                 [ ! -s "$st/claude-log" ]
+check "46 pane: /rename then /exit"             order "send -s session:s1 -b block:B1 /rename deprecated $T #aaaaaaaa" "send -s session:s1 -b block:B1 /exit"
+teardown
+
+# 47. the full uuid is given: claude stop gets the short id (the jobId), never the uuid
+setup; bg_old
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "47 full uuid: stop by the short id"      claude_logged "stop aaaaaaaa"
+check "47 full uuid: never stop <uuid>"         not_claude_logged "stop $OLD_ID"
+teardown
+
+# 48. the pane does not run the target session: retire types nothing and exits with an error
+# 48a. the sessions file has a parkedJobId: the conversation moved to that bg job, the pane runs another one
+setup; pair ready; fake_claude
+/usr/bin/jq -c '. + {parkedJobId: "ccccdddd"}' "$HANDOFF_SESSIONS_DIR/$old_pid.json" > "$st/e.tmp"
+mv "$st/e.tmp" "$HANDOFF_SESSIONS_DIR/$old_pid.json"
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "48a parked: an error exit"               [ "$rc" != 0 ]
+check "48a parked: names the job"               grep -qF "ccccdddd" <<< "$out"
+check "48a parked: nothing typed"               not_logged "^(send|send-key|window rename) "
+check "48a parked: no claude call"              [ ! -s "$st/claude-log" ]
+check "48a parked: the pane pid runs"           kill -0 "$old_pid"
+teardown
+# 48b. the pane's pid runs another session id when retire is about to type (the entry changed after the plan)
+setup; pair ready; fake_claude
+export FAKE_PANE_SWITCH="eeeeeeee-1111-2222-3333-444444444444"
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "48b other session: an error exit"        [ "$rc" != 0 ]
+check "48b other session: nothing typed"        not_logged "^(send|send-key|window rename) "
+check "48b other session: the pane pid runs"    kill -0 "$old_pid"
+unset FAKE_PANE_SWITCH
 teardown
 
 # 31. help → every command that a front-end runs
