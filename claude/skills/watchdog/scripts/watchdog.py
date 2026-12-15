@@ -31,6 +31,7 @@ _HERE = Path(__file__).resolve().parent  # the real folder in the clone (the ski
 sys.path.insert(0, str(_HERE))
 sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "scripts"))  # context.py stays there
 import context  # noqa: E402
+import board  # noqa: E402
 import guard  # noqa: E402
 import stophook  # noqa: E402
 import project  # noqa: E402
@@ -67,8 +68,16 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the project part from the template (never overwrites); --local: git-exclude it.
            The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
   public   public, private or unknown (gh repo view)
-  whatsup  one screen: the watchdog sessions of the project, the git state (commits not pushed, changed files), the
-           Inbox outbox; the skill adds the Inbox items (ArtifactData) and the open decisions (`dqueue list`)
+  whatsup  [--ssh HOST] [--queue-ssh HOST]
+           one screen: the watchdog sessions of the project, the git state (commits not pushed, changed files), the
+           Inbox outbox, the board; the skill adds the Inbox items (ArtifactData)
+  board    [--ssh HOST] [--queue-ssh HOST] [--json]
+           ONE table of the work sessions: machine, session, state (working / needs you / done / blocked), open D-ids
+           (dqueue rows whose owner is the session id), last result. State file: <main repo>/.claude/watchdog/board.json
+           (git-excluded). --ssh: also the board file of the other machine (read-only); --queue-ssh: the queue copy there
+  note     --session ID --state working|needs-you|done|blocked [--title T] [--result LINE] [--question Q]
+           set the state of a work session on the board (`start` registers it as working). needs-you + --question is
+           the signal of a session whose queue is on the other machine
   guard    [--install --settings F]
            the PreToolUse hook (its JSON on stdin): in a session with "(watchdog" in its name, Edit, Write and
            NotebookEdit pass only on the project memory, the project part, *handoff* files and
@@ -468,8 +477,15 @@ def cmd_restore(a):
     return 0
 
 
-# Appended to the prompt of every work session that `start` gives a prompt (owner 2026-12-15): the commit is part of the job.
+# Appended to the prompt of every work session that `start` gives a prompt (owner 2026-12-15): the commit is part of the job;
+# the owner talks to the work session in its own window; the watchdog is a silent board.
 DONE_BLOCK = (
+    "Talk to the owner in this window. When you need him (a decision, a device check), record it, then stop: "
+    "`dqueue add --title \"<at most 8 words>\" --item \"<question>\" --default \"<default>\" --owner <your session id>`; "
+    "when the queue is on the other machine, run `watchdog.py note --session <your session id> --state needs-you "
+    "--question \"<question>\"` instead (script: ~/.claude/skills/watchdog/scripts/watchdog.py). After his answer run "
+    "`watchdog.py note --session <your session id> --state working`. Send the watchdog one line only: at the end "
+    "(done + result, with `note --state done --result \"<line>\"`) or when blocked (`note --state blocked`). "
     "Done = the job, its tests, `make test` and `make lint` (or the repo's own checks) green, and the commit of the work. "
     "Commit without asking. Push per the project's push policy (its CLAUDE.md); with none, only on the owner's word. "
     "Never force-push. Never `--no-verify`. "
@@ -477,13 +493,13 @@ DONE_BLOCK = (
 )
 
 
-def _first_prompt(a):
+def _first_prompt(a, session=""):
     if getattr(a, "prompt_file", None):
         text = f"Read {a.prompt_file} first."
     else:
         text = getattr(a, "first_prompt", "") or ""
     if text.strip() and not is_watchdog(a.title):
-        text = f"{text.strip()}\n\n{DONE_BLOCK}"
+        text = f"{text.strip()}\n\nYour session id: {session}.\n\n{DONE_BLOCK}"
     return text
 
 
@@ -529,8 +545,14 @@ def cmd_start(a):
         return _err("Fable only on the owner's word: add --owner-said-fable when he said so", 4)
     if a.frontend == "desktop" and not (_first_prompt(a).strip() or is_watchdog(a.title)):
         return _err("--frontend desktop needs a prompt: give --first-prompt or --prompt-file", 64)
-    plan = new_plan(a.title, a.model, _first_prompt(a), a.effort)
+    session = str(uuid.uuid4())
+    plan = new_plan(a.title, a.model, _first_prompt(a, session), a.effort, session=session)
     plan["project_dir"] = a.project_dir
+    if not is_watchdog(a.title) and not (a.json or a.dry_run):  # a work session goes on the board
+        try:
+            board.update(a.project_dir, session, _now(), title=a.title, state="working")
+        except (board.BoardError, OSError) as e:
+            print(f"watchdog.py: the session is not on the board: {e}", file=sys.stderr)
     _out(a, plan, " ".join(shlex.quote(x) for x in plan["argv"]))
     return 0
 
@@ -747,6 +769,45 @@ def cmd_whatsup(a):
         n = dict(x.split("=", 1) for x in st.splitlines() if "=" in x).get("outbox", "0")
         print(f"Inbox: {n} changes wait in the outbox" + (" (flush: skill triage-inbox)" if n != "0" else ""))
     print("Inbox items of the project: the skill reads them (triage-inbox, ArtifactData)")
+    print(_board_text(a, proj))
+    return 0
+
+
+def _machine_label():
+    try:
+        return project.machine()
+    except project.ProjectError:
+        return "local"
+
+
+def _board_text(a, proj, as_json=False):
+    """The board: one table of the work sessions (board.py). Text, or the JSON of the rows and errors."""
+    boards = [(_machine_label(), board.load(board.path(proj)), True)]
+    errors = []
+    if getattr(a, "ssh", None):
+        data, err = board.remote_board(proj, a.ssh)
+        if err:
+            errors.append(f"{a.ssh}: board not read: {err}")
+        else:
+            boards.append((a.ssh, data, False))
+    queue, err = board.queue_rows(proj, getattr(a, "queue_ssh", None))
+    if err:
+        errors.append(f"queue not read: {err}")
+    rs = board.rows(boards, queue, live_by_session())
+    return json.dumps({"rows": rs, "errors": errors}) if as_json else board.render(rs, errors)
+
+
+def cmd_board(a):
+    """ONE table: each work session, its state, its open D-ids, its last result (rules.md, rule 2)."""
+    print(_board_text(a, _git_project(a), a.json))
+    return 0
+
+
+def cmd_note(a):
+    """Set the state of a work session on the board: working, needs-you, done, blocked."""
+    s = board.update(_git_project(a), a.session, _now(), title=a.title, state=a.state, result=a.result,
+                     question=a.question)
+    print(f"noted #{a.session[:8]}: {s['state']}")
     return 0
 
 
@@ -780,7 +841,8 @@ def cmd_guard(a):
 
 def cmd_stop_hook(a):
     try:
-        out = stophook.block(json.loads(sys.stdin.read()), _session_name)
+        out = stophook.block(json.loads(sys.stdin.read()), _session_name,
+                             lambda d: board.is_work_session(d.get("cwd") or os.getcwd(), d.get("session_id")))
     except Exception as e:  # a hook fails open: an error here must never block a session
         return _err(f"stop-hook: not checked: {e}", 0)
     if out:
@@ -891,7 +953,16 @@ def main(argv=None):
     p = add("init")
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
     add("public")
-    add("whatsup")
+    for name in ("whatsup", "board"):
+        p = add(name)
+        p.add_argument("--ssh", help="the other machine: read its board file over ssh (read-only)")
+        p.add_argument("--queue-ssh", help="the machine whose queue is the newest copy: dqueue --fresh --ssh HOST")
+    p = add("note")
+    p.add_argument("--session", required=True)
+    p.add_argument("--state", required=True, choices=board.STATES)
+    p.add_argument("--title")
+    p.add_argument("--result")
+    p.add_argument("--question")
     add("stop-hook")
     p = add("guard")
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
@@ -901,10 +972,11 @@ def main(argv=None):
         return cmd_guard(a)
     if a.cmd == "stop-hook":
         return cmd_stop_hook(a)
-    if a.cmd in ("init", "public", "whatsup"):
+    if a.cmd in ("init", "public", "whatsup", "board", "note"):
         try:
-            return {"init": cmd_init, "public": cmd_public, "whatsup": cmd_whatsup}[a.cmd](a)
-        except project.ProjectError as e:
+            return {"init": cmd_init, "public": cmd_public, "whatsup": cmd_whatsup, "board": cmd_board,
+                    "note": cmd_note}[a.cmd](a)
+        except (project.ProjectError, board.BoardError) as e:
             return _err(str(e), 1)
     if a.cmd == "start" and not a.project_dir:  # a new session: the git root of the cwd, never a parent folder
         try:

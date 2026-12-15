@@ -243,7 +243,9 @@ class TestWorkDesktop(StartBase):
     def test_prompt_gets_the_done_block_only(self):
         r = self.desktop("--first-prompt", BRIEF)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["prompt"], f"{BRIEF}\n\n{wd.DONE_BLOCK}")
+        p = json.loads(r.stdout)["prompt"]
+        self.assertTrue(p.startswith(f"{BRIEF}\n\nYour session id: "), p)
+        self.assertTrue(p.endswith(f"\n\n{wd.DONE_BLOCK}"), p)
 
     # G2 7: Desktop cannot start a session with no prompt
     def test_no_prompt_is_refused(self):

@@ -126,6 +126,56 @@ class TestPass(StopBase):
         self.assertPass(r)
 
 
+class TestRegisteredWorkSession(StopBase):
+    """A work session that `start` registered on the board: its decision question needs a dqueue row (add --owner) or
+    `watchdog.py note --state needs-you` (owner 2026-12-15; the queue can be on the other machine)."""
+    QUESTION = "Which load order do you pick?"
+
+    def setUp(self):
+        super().setUp()
+        self.live("data load #0a1b2c3d")
+        f = self.proj / ".claude/watchdog/board.json"
+        f.parent.mkdir(parents=True)
+        f.write_text(json.dumps({"sessions": {SID: {"title": "data load", "state": "working"}}}))
+
+    def test_a_question_without_a_record_is_blocked(self):
+        r = self.stop(self.turn(self.QUESTION))
+        out = json.loads(r.stdout)
+        self.assertEqual((r.returncode, out["decision"]), (0, "block"), r.stderr)
+        for must in ("dqueue add", "--owner <your session id>", "watchdog.py note", "--state needs-you"):
+            self.assertIn(must, out["reason"])
+
+    def test_dqueue_add_passes(self):
+        self.assertPass(self.stop(self.turn(self.QUESTION, [bash('dqueue add --title t --item q --default A --owner 0a1b2c3d')])))
+
+    def test_note_needs_you_passes(self):
+        for cmd in ('python3 ~/.claude/skills/watchdog/scripts/watchdog.py note --session 0a1b --state needs-you --question "q"',
+                    "watchdog.py note --state=needs-you --session x"):
+            with self.subTest(cmd=cmd):
+                self.assertPass(self.stop(self.turn(self.QUESTION, [bash(cmd)])), cmd)
+
+    def test_other_notes_do_not_pass(self):
+        for cmd in ("watchdog.py note --session x --state done --result ok", "watchdog.py board"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(json.loads(self.stop(self.turn(self.QUESTION, [bash(cmd)])).stdout)["decision"], "block")
+
+    def test_send_message_does_not_pass_for_a_work_session(self):
+        send = {"type": "tool_use", "name": "SendMessage", "input": {"to": "watchdog", "message": "done"}}
+        self.assertEqual(json.loads(self.stop(self.turn(self.QUESTION, [send])).stdout)["decision"], "block")
+
+    def test_a_second_stop_and_a_question_with_a_d_id_pass(self):
+        self.assertPass(self.stop(self.turn(self.QUESTION), stop_hook_active=True))
+        self.assertPass(self.stop(self.turn("Do you want D12 to stay open?")))
+
+    def test_a_session_not_on_the_board_passes(self):
+        (self.proj / ".claude/watchdog/board.json").write_text(json.dumps({"sessions": {}}))
+        self.assertPass(self.stop(self.turn(self.QUESTION)))
+
+    def test_a_broken_board_file_passes(self):
+        (self.proj / ".claude/watchdog/board.json").write_text("{nope")
+        self.assertPass(self.stop(self.turn(self.QUESTION)))
+
+
 class TestInstallStop(StopBase):
     def setUp(self):
         super().setUp()
