@@ -305,7 +305,7 @@ class TestBash(Watchdog):
 
     def test_commands_that_change_state_are_refused(self):
         self.table([
-            "git pull --ff-only", "git commit -m x", "git push", "git checkout main", "git merge x", "git fetch",
+            "git pull --ff-only", "git commit -m x", "git push", "git checkout main", "git merge x",
             "git branch -D x", "git branch newbranch", "git stash", "git worktree add ../w", "git config user.name x",
             "git tag v1", "git remote add o u", "git diff --output=x.patch", "git -c core.pager=x log",
             "ln -s a b", "rm -rf x", "mv a b", "cp a b", "mkdir d", "chmod +x f", "touch f", "tee f",
@@ -342,7 +342,7 @@ class TestBash(Watchdog):
             "ssh -o ProxyCommand=rm slave ls", "ssh -F /x slave ls", "ssh -L1:2:3 slave ls", "ssh -fN slave ls",
             "ssh $H ls", "ssh slave ''", "ssh slave 'dqueue add x'", "ssh slave 'watchdog.py start'",
             "GIT_EXTERNAL_DIFF=rm git diff", "GIT_PAGER=rm git log", "PATH=/tmp/evil ls", "export PATH=/tmp/evil:$PATH",
-            "/tmp/evil/watchdog.py status", "./ls", "/tmp/x/git status", "git log --ext-diff", "git cat-file --textconv x",
+            "./ls", "/tmp/x/git status", "git log --ext-diff", "git cat-file --textconv x",
             "git grep -O sh foo", "af doctor --fix", "date -s x", "tail -f x",
             "gdate --set=x", "git config --get x --unset", "git config -l --rename-section a b", "rex hosts add x",
             "cat >a{b,c}-prompt-1.md", "echo x >a?-prompt-1.md", "rex session kill x", "rex window run x", "rex session new", "rex window close",
@@ -353,6 +353,27 @@ class TestBash(Watchdog):
                     "gh api repos/x/y", "ssh -o ConnectTimeout=5 -p 22 slave 'git status'", "/usr/bin/git status",
                     "$HOME/.claude/skills/watchdog/scripts/watchdog.py status", "~/.local/bin/dqueue list",
                     "rex window list", "rex session info", "tail -n 5 a.md"], lambda r, c: self.assertPass(r, c))
+
+    def test_routing_tools_called_by_path_pass(self):  # defect of 2026-12-15: the form SKILL.md documents was refused
+        self.table([
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py help",
+            "python3 -I ~/.claude/skills/watchdog/scripts/watchdog.py start --title t --first-prompt p --frontend rex",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py note --session x --state working",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py board --json",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W whatsup",
+            "python3 /x/y/watchdog.py status", "$HOME/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex",
+            "/any/where/dqueue list", "$PWD/tools/dqueue/bin/dqueue add --title x",
+            "git fetch", "git fetch origin", "git fetch --all -q",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_the_path_form_keeps_the_subcommand_rules(self):
+        self.table([
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py init", "python3 /x/watchdog.py guard --install",
+            "python3 /x/other.py status", "python3 -c 'print(1)'", "python3 -m http.server", "python3 /x/watchdog.py",
+            "python3 $X/y/watchdog.py status; rm x", "python3 /x/watchdog.py status > out.txt", "/x/y/notwatchdog.py status",
+            "python3 $(echo /x)/watchdog.py status", "git fetch --upload-pack=sh origin", "git fetch --exec=x",
+            "ssh slave 'python3 /x/watchdog.py start'", "./ls", "/tmp/x/git status",
+        ], lambda r, c: self.assertRefused(r, c))
 
     def test_a_heredoc_with_expansion_into_an_own_file_is_refused(self):
         self.assertRefused(self.guard(self.bash("cat > a-prompt-1.md <<EOF\n$(rm x)\nEOF")))
