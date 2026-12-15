@@ -90,7 +90,7 @@ tasks. Then it hands off (skill `handoff-session-context`: its Stop hook reminds
 measures). There is no upper limit while tasks are active. Also hand off when a new session has tools that this one lacks. First write the state into the
 project part (sessions table, open items, facts only this session knows) and raise its version; then SKILL.md, procedure B. The
 successor finds its id in its first prompt (`ready --session <id>`), writes it into the project memory and the docs, tells the
-live sessions "report here only", and retires the old session (`watchdog.py retire`; archive, never delete).
+live sessions "report here only", and archives the old session (`watchdog.py archive`; archive, never delete).
 
 ## 8. Starting a work session
 

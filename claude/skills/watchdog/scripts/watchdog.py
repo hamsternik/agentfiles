@@ -57,14 +57,18 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            found by its id, whatever its title; without it, by T. An old watchdog title as T gives the successor the
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
   ready    --session ID
-           mark a successor ready (only then may the old session be retired)
-  retire   --session ID [--caller ID] [--verify] [FRONT-END] [--yes]
-           check that the old session may be retired; print what to type; --verify: is it retired?
-           Retired: a session of any title by its recorded successor (--caller); with no record, a watchdog title
-           whose successor has the same title (or its new form). The successor must be ready.
-           with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>.
+           mark a successor ready (only then may the old session be archived)
+  archive  --session ID [--caller ID] [--verify] [FRONT-END] [--yes]      (`retire` is the same command)
+           archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
+           its branch is not merged into origin/main, or another live session shares the worktree (no --force);
+           --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
+           worktree and branch, notes the session done on the board. A WATCHDOG session (its successor is ready):
+           the hand-off. Archived: a session of any title by its recorded successor (--caller); with no record, a
+           watchdog title whose successor has the same title (or its new form). The successor must be ready.
+           --verify: is it archived?
+           with --frontend rex: a dry run; --yes types /rename (watchdog only) and /exit, then renames the window.
            It types only when the session is idle and its input box is empty, and presses Enter only when the box
-           holds exactly the command; else it stops (exit 11). Run it again after a partial retire.
+           holds exactly the command; else it stops (exit 11). Run it again after a partial archive.
   init     [--local]
            the project part from the template (never overwrites); --local: git-exclude it.
            The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
@@ -605,7 +609,7 @@ def cmd_handoff(a):
     prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") +
               f". You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
     plan = new_plan(a.title, model, prompt, a.effort, session, successor=True)
-    plan["argv"][-1] += (f" Then retire the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} retire --session "
+    plan["argv"][-1] += (f" Then archive the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} archive --session "
                          f"{old.get('sessionId')} --caller {session} --frontend {a.frontend} (dry run first, then "
                          f"add --yes).")
     data = {"old": {"session": old.get("sessionId"), "pid": old["pid"], "name": old.get("name")}, "new": plan,
@@ -687,11 +691,11 @@ def cmd_retire(a):
 def cmd_archive(a):
     """The plan to archive a finished WORK session: /exit, then the clean merged worktree and branch of it go."""
     target = {d.get("sessionId"): d for d in live_entries()}.get(a.session)
-    if target is None:
-        return _err(f"session {a.session} is not running", 2)
-    name = target.get("name") or ""
-    if is_watchdog(base_title(name)):
-        return _err(f"session {a.session} ({name!r}) is a watchdog: a watchdog is retired, never archived", 2)
+    name = (target or {}).get("name") or ""
+    hand_off = (a.verify or a.caller or target is None or is_watchdog(base_title(name)) or "watchdog" in name.lower()
+                or name.startswith(("deprecated ", "moved to")) or bool(recorded_successors(a.session)))
+    if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
+        return cmd_retire(a)  # a loose watchdog-like title is refused there, never archived as a work session
     state = archive.git_state(target.get("cwd"))
     why = archive.refusals(state)
     if state and state["linked"]:  # another live session in the same worktree would lose its folder
@@ -932,7 +936,7 @@ def _launch(a):
             return steps.start(launcher, plan, plan["name"], wait_name, wait)
         if a.frontend == "rex" and a.yes:  # a dry run changes nothing
             launcher.restore_label(a.project_dir)
-        if a.cmd == "archive":
+        if d.get("_plan"):  # a work session: no rename, then the git side
             code = steps.retire(launcher, d, a.yes, verified=lambda: True, alive=_alive, descends=descends,
                                 status=lambda: live_by_session().get(a.session, {}).get("status"),
                                 verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
@@ -991,13 +995,10 @@ def main(argv=None):
     _frontend(p)
     p = add("ready")
     p.add_argument("--session")
-    p = add("retire")
+    p = add("archive", aliases=["retire"])  # one command: `retire` is the old name of it
     p.add_argument("--session", required=True)
     p.add_argument("--caller")
     p.add_argument("--verify", action="store_true")
-    _frontend(p, retire=True)
-    p = add("archive")
-    p.add_argument("--session", required=True)
     _frontend(p, retire=True)
     p = add("init")
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
@@ -1018,6 +1019,8 @@ def main(argv=None):
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
     p.add_argument("--settings")
     a = ap.parse_args(argv)
+    if a.cmd == "retire":
+        a.cmd = "archive"
     if a.cmd == "guard":
         return cmd_guard(a)
     if a.cmd == "dqueue":  # the only subcommand: record
@@ -1041,7 +1044,7 @@ def main(argv=None):
         return _err("--frontend desktop cannot resume a session: restore with --frontend terminal or rex", 64)
     execs = frontend == "terminal" and a.cmd in STARTS and not (a.json or a.dry_run)
     code = {"status": cmd_status, "restore": cmd_restore, "start": cmd_start, "handoff": cmd_handoff,
-            "ready": cmd_ready, "retire": cmd_retire, "archive": cmd_archive}[a.cmd](a)
+            "ready": cmd_ready, "archive": cmd_archive}[a.cmd](a)
     if code != 0 or getattr(a, "verify", False) or a.cmd in ("status", "ready") or getattr(a, "dry_run", False):
         return code  # a refusal keeps its own exit code; --dry-run never acts, on any front-end
     if execs and os.environ.get("CLAUDECODE"):  # a refusal only: CLAUDECODE never chooses the front-end

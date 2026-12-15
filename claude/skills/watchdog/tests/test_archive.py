@@ -215,5 +215,60 @@ class TestFlow(ArchiveBase):
         self.assertIn("fix/x", git(self.main, "branch", "--list"))
 
 
+class TestOneCommand(ArchiveBase):
+    """`archive` is the one command; `retire` is a silent alias. A watchdog keeps the hand-off steps."""
+
+    def pair(self):
+        self.live("aaaaaaaa-1111-2222-3333-444444444444", "proj (watchdog-master) #aaaaaaaa")
+        self.live("bbbbbbbb-1111-2222-3333-444444444444", "proj (watchdog-master) #bbbbbbbb")
+        self.assertEqual(self.cli("ready", "--session", "bbbbbbbb-1111-2222-3333-444444444444").returncode, 0)
+
+    def test_archive_of_a_watchdog_is_the_hand_off_retire(self):
+        self.pair()
+        r = self.cli("archive", "--session", "aaaaaaaa-1111-2222-3333-444444444444", "--caller",
+                     "bbbbbbbb-1111-2222-3333-444444444444", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        plan = json.loads(r.stdout)
+        self.assertEqual(plan["type"][0], "/rename deprecated proj (watchdog-master) #aaaaaaaa")
+        self.assertEqual(plan["type"][-1], "/exit")
+        self.assertNotIn("archive", plan)  # no git side for a watchdog
+
+    def test_retire_is_the_same_command(self):
+        self.pair()
+        args = ("--session", "aaaaaaaa-1111-2222-3333-444444444444", "--caller", "bbbbbbbb-1111-2222-3333-444444444444",
+                "--json")
+        a = self.cli("archive", *args)
+        b = self.cli("retire", *args)
+        self.assertEqual((a.returncode, b.returncode), (0, 0), a.stderr + b.stderr)
+        self.assertEqual(json.loads(a.stdout)["type"], json.loads(b.stdout)["type"])
+
+    def test_retire_of_a_work_session_runs_the_git_checks(self):
+        self.worktree(dirty=True)
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        r = self.cli("retire", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("uncommitted", r.stderr)
+
+    def test_a_caller_means_a_hand_off(self):  # an unrelated session with --caller is refused, never archived as work
+        self.entry(WORK_ID, "an unrelated session", self.main)
+        r = self.cli("archive", "--session", WORK_ID, "--caller", "bbbbbbbb-1111-2222-3333-444444444444", "--json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_a_loose_watchdog_like_title_is_refused_not_archived_as_work(self):
+        self.entry(WORK_ID, "proj: watchdog hand-off at 50 % #cccccccc", self.main)
+        r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_verify_works_under_both_names(self):
+        self.pair()
+        for name in ("archive", "retire"):
+            self.assertEqual(self.cli(name, "--session", "aaaaaaaa-1111-2222-3333-444444444444", "--verify").returncode,
+                             6, name)
+
+    def test_the_help_names_archive(self):
+        out = self.cli("help").stdout
+        self.assertRegex(out, r"(?m)^  archive ")
+
+
 if __name__ == "__main__":
     unittest.main()
