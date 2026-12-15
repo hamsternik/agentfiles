@@ -468,10 +468,23 @@ def cmd_restore(a):
     return 0
 
 
+# Appended to the prompt of every work session that `start` gives a prompt (owner 2026-12-15): the commit is part of the job.
+DONE_BLOCK = (
+    "Done = the job, its tests, `make test` and `make lint` (or the repo's own checks) green, and the commit of the work. "
+    "Commit without asking. Push per the project's push policy (its CLAUDE.md); with none, only on the owner's word. "
+    "Never force-push. Never `--no-verify`. "
+    "Ask the owner only for a domain or requirement gap, a database write, a site request, a delete or a budget number."
+)
+
+
 def _first_prompt(a):
     if getattr(a, "prompt_file", None):
-        return f"Read {a.prompt_file} first."
-    return getattr(a, "first_prompt", "") or ""
+        text = f"Read {a.prompt_file} first."
+    else:
+        text = getattr(a, "first_prompt", "") or ""
+    if text.strip() and not is_watchdog(a.title):
+        text = f"{text.strip()}\n\n{DONE_BLOCK}"
+    return text
 
 
 def start_title(a):
