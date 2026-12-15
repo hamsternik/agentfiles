@@ -361,18 +361,26 @@ class TestBash(Watchdog):
             "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py note --session x --state working",
             "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py board --json",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W whatsup",
-            "python3 /x/y/watchdog.py status", "$HOME/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex",
-            "/any/where/dqueue list", "$PWD/tools/dqueue/bin/dqueue add --title x",
-            "git fetch", "git fetch origin", "git fetch --all -q",
+            "python3 /x/y/skills/watchdog/scripts/watchdog.py status", "$HOME/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex",
+            "/any/where/tools/dqueue/bin/dqueue list", "$PWD/tools/dqueue/bin/dqueue add --title x",
+            "git fetch", "git fetch origin", "git fetch --all -q", "git fetch origin main", "git branch --list '*question-row*'",
+            "git branch -a", "git branch --contains abc", "git branch --merged main", "git branch", "pipelinev2 status x",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 -I $W start --title t",
         ], lambda r, c: self.assertPass(r, c))
 
     def test_the_path_form_keeps_the_subcommand_rules(self):
         self.table([
-            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py init", "python3 /x/watchdog.py guard --install",
-            "python3 /x/other.py status", "python3 -c 'print(1)'", "python3 -m http.server", "python3 /x/watchdog.py",
-            "python3 $X/y/watchdog.py status; rm x", "python3 /x/watchdog.py status > out.txt", "/x/y/notwatchdog.py status",
-            "python3 $(echo /x)/watchdog.py status", "git fetch --upload-pack=sh origin", "git fetch --exec=x",
-            "ssh slave 'python3 /x/watchdog.py start'", "./ls", "/tmp/x/git status",
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py init", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py guard --install",
+            "python3 /x/other.py status", "python3 -c 'print(1)'", "python3 -m http.server", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py status; rm x", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py status > out.txt", "/x/y/notwatchdog.py status",
+            "python3 $(echo /x)/watchdog.py status", "python3 /tmp/evil/watchdog.py status", "python3 ./watchdog.py status",
+            "python3 watchdog.py status", "./dqueue add x", "/tmp/dqueue add x", "python3 $X/watchdog.py status",
+            "$X/dqueue rm x", "W=/tmp/evil/watchdog.py; python3 $W status", "P=python3; $P /x/watchdog.py status",
+            "true || W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W status",
+            "git fetch origin feat:main", "git fetch origin +main:main", "git fetch /tmp/evil", "git fetch file:///tmp/evil",
+            "git fetch ext::sh", "ssh slave 'git fetch origin main:main'", "git branch new", "git branch -D x",
+            "git branch -m a b", "git branch --list -D x", "pipelinev2 start x", "pipelinev2 merge x", "git fetch --upload-pack=sh origin", "git fetch --exec=x",
+            "ssh slave 'python3 ~/.claude/skills/watchdog/scripts/watchdog.py start'", "./ls", "/tmp/x/git status",
         ], lambda r, c: self.assertRefused(r, c))
 
     def test_a_heredoc_with_expansion_into_an_own_file_is_refused(self):
@@ -399,6 +407,63 @@ class TestBash(Watchdog):
 
     def test_a_command_that_cannot_be_read_is_refused(self):
         self.assertRefused(self.guard(self.bash("echo 'open quote")))
+
+
+# The command forms the docs show must pass the guard: a drift here made the watchdog unable to route (2026-12-15).
+REPO = SKILL.parents[2]
+DOCS = ("claude/skills/watchdog/SKILL.md", "claude/skills/watchdog/rules.md", "tools/dqueue/skills/dqueue/SKILL.md")
+NOT_ROUTING = ("init", "public", "guard", "dqueue record", "restore --title")  # forms of work, not of routing: refused
+PLACEHOLDER = {"FRONT-END": "--frontend rex", "D<nn>": "D01", "D<mm>": "D02", "<I-id>": "I-1"}
+W_PATH = "~/.claude/skills/watchdog/scripts/watchdog.py"
+
+
+def doc_forms():
+    import re
+    out = {}
+    for rel in DOCS:
+        for m in re.finditer(r"`([^`\n]+)`", (REPO / rel).read_text(encoding="utf-8")):
+            span = m.group(1).strip().replace("\\|", "|")
+            if not span.startswith(("python3 $W ", "watchdog.py ", "dqueue ", "af inbox ")) or span == "dqueue init":
+                continue
+            form = span.split(" | ")[0]
+            for k, v in PLACEHOLDER.items():
+                form = form.replace(k, v)
+            form = re.sub(r"\[[^\]]*\]", "", form).replace("…", "x").replace("...", "x")
+            form = re.sub(r"<[^>]*>", "x", form)
+            form = re.sub(r"(?<![$\w-])[A-Z]{1,5}\b", "x", form).replace("add|decide|default", "add")
+            form = re.sub(r"\s+", " ", form).strip()
+            out[form] = rel
+    return out
+
+
+class TestDocForms(Watchdog):
+    maxDiff = None
+    bash = TestBash.bash
+    def forms(self):
+        found = doc_forms()
+        self.assertGreater(len(found), 20, "the doc parser found no forms")
+        return found
+
+    def test_every_documented_routing_form_passes_in_each_call_form(self):
+        refused = []
+        for form, rel in self.forms().items():
+            if any(n in form for n in NOT_ROUTING):
+                continue
+            if form.startswith("python3 $W "):
+                rest = form[len("python3 $W "):]
+                calls = [f"python3 {W_PATH} {rest}", f"python3 -I {W_PATH} {rest}", f"python3 $HOME/.claude/skills/watchdog/scripts/watchdog.py {rest}",
+                         f"python3 $PWD/claude/skills/watchdog/scripts/watchdog.py {rest}", f"W={W_PATH}; python3 $W {rest}",
+                         f"watchdog.py {rest}"]
+            else:
+                calls = [form]
+            for call in calls:
+                if self.guard(self.bash(call)).returncode != 0:
+                    refused.append(f"{rel}: {call}")
+        self.assertEqual(refused, [])
+
+    def test_the_forms_of_work_stay_refused(self):
+        for form in ("init --local", "public", "guard --install --settings F"):
+            self.assertRefused(self.guard(self.bash(f"python3 {W_PATH} {form}")), form)
 
 
 # 19, 20, 24. install into one settings file
