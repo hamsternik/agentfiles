@@ -126,6 +126,27 @@ class PrMode(Repo):
                 self.assertEqual(len(git(self.root, "log", "-1", "--format=%P", "main").split()), 2)
                 self.assertEqual(self.gh_calls(), [])
 
+    def test_41_missing_gh_exits_1_and_keeps_the_worktree(self):
+        self.verified()
+        nogh = self.tmp / "nogh"
+        nogh.mkdir()
+        (nogh / "git").symlink_to(subprocess.check_output(["which", "git"], text=True).strip())
+        env = dict(self.env, PATH=str(nogh))
+        r = subprocess.run([sys.executable, str(TOOL), "pr", "bug"], cwd=self.root, capture_output=True, text=True,
+                           env=env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("gh", r.stderr)
+        self.assertTrue(self.wt.exists())
+
+    def test_42_unknown_finish_value_is_refused(self):
+        self.set_mode("squash")
+        self.verified()
+        r = self.run_tool("merge", "bug")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("pipelinev2_finish", r.stderr)
+        self.assertEqual(self.gh_calls(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

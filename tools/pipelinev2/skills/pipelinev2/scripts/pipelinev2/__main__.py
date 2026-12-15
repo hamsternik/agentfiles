@@ -236,8 +236,13 @@ def cmd_pr(repo, a):
                f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
     body = f"{a.message or v['scenario']}\n\n{verdict}\n"
     title = a.message.splitlines()[0] if a.message else f"{a.slug}: {v['scenario']}"[:120]
-    g = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", s["branch"], "--title", title,
-                        "--body", body], cwd=str(repo.root), capture_output=True, text=True)
+    try:
+        g = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", s["branch"], "--title", title,
+                            "--body", body], cwd=str(repo.root), capture_output=True, text=True)
+    except FileNotFoundError:
+        print("pipelinev2: gh is not installed (branch pushed, worktree kept): install gh, then run pr again",
+              file=sys.stderr)
+        return 1
     if g.returncode:
         print(f"pipelinev2: gh pr create failed (branch pushed, worktree kept): "
               f"{g.stderr.strip() or g.stdout.strip()}", file=sys.stderr)
