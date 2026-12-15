@@ -71,6 +71,9 @@ class TestDetector(StopBase):
             ("Done.\n\nDo you want the shorter form?", True),
             ("I checked.\n\nDo you approve the plan?", True),
             ("Should I merge the branch now?", True),
+            ("Should the cache be stored in **sqlite** or a **JSON file**?", True),  # found by the e2e eval
+            ("Should we keep the old name?", True),
+            ("Should anything else wait?", False),  # not a decision form: a false negative is fine
             ("Options A and B.\n\nWhich option do you pick?", True),
             ("**Do you accept D-less default?**", True),
             ("> Do you want me to start the sub-agent?", True),
