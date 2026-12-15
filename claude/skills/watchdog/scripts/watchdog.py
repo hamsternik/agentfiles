@@ -58,7 +58,7 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
   ready    --session ID
            mark a successor ready (only then may the old session be archived)
-  archive  --session ID [--caller ID] [--verify] [FRONT-END] [--yes]      (`retire` is the same command)
+  archive  --session ID [--caller ID] [--verify] [FRONT-END] [--yes]      (`retire` is its alias)
            archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
            its branch is not merged into origin/main, or another live session shares the worktree (no --force);
            --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
@@ -96,9 +96,9 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
 
 FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   --dry-run (or --json) only prints, on every front-end. terminal (the default) runs the claude line in this
-  terminal (restore, start, handoff). It refuses inside a Claude Code session ($CLAUDECODE): use rex or desktop there. retire only prints.
+  terminal (restore, start, handoff). It refuses inside a Claude Code session ($CLAUDECODE): use rex or desktop there. archive only prints.
   desktop prints the start_session arguments (title, cwd, model, prompt) as JSON; it cannot restore or type.
-  rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
+  rex starts the window (restore, new, handoff) or types into the pane (archive) through Rex, from a Rex pane or a
   plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
   label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
   something renamed it. --rex S (label or id) overrides it. claude runs below a small `sh` wrapper, so after /exit

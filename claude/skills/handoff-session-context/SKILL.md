@@ -1,6 +1,6 @@
 ---
 name: handoff-session-context
-description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (at 50 % of the model's window the session tells the owner, finishes its active tasks, then hands off). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and retiring a watchdog is the skill `watchdog`.
+description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (at 50 % of the model's window the session tells the owner, finishes its active tasks, then hands off). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and archiving (alias: retire) a watchdog is the skill `watchdog`.
 ---
 
 # Hand off the session context
