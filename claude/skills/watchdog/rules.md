@@ -25,21 +25,21 @@ Do no work on a task after it has an owner. Work that a running session owns goe
 In a watchdog, rule 1 overrides the working-session rules of the global and project rules files (inline work, test code,
 investigation, artifacts): the routed session follows them.
 
-## 2. One inbox
+## 2. Silent board, one work session at a time
 
-- Every working session of the project reports only to the watchdog, one line per milestone. Working sessions do not message
-  each other; the watchdog passes a message from one session to another.
-- The owner gets from the watchdog: the route line, one result line per milestone, and the decisions that need him, each id with
-  a one-line description (for example "D12 (load of the test data)"). The details (diffs, test lists, logs) stay in the session
-  that owns the work.
+- The owner works in one work session at a time (one Claude Code session, one Rex tab) and talks to that session directly.
+  He comes back to the watchdog only to see the overall condition of the tasks and open decisions.
+- The watchdog starts sessions, checks their results (rule 5) and coordinates them (shared files, merge order), silently.
+  It writes in its own chat, unasked, only for a blocker that only the owner can solve.
+- A working session sends the watchdog one line only: at the end (done + result) or when blocked. It also sets its state
+  with `watchdog.py note`. Working sessions do not message each other; the watchdog passes a message from one to another.
+- A session that needs the owner records a dqueue row with its session id (`dqueue add --owner <id>`) and stops. When the queue
+  is on the other machine it runs `watchdog.py note --state needs-you --question "<q>"`; the watchdog makes the row through
+  the queue writer. A choice dialog (`AskUserQuestion`) stays in the work session's window.
+- On "status" the watchdog shows ONE table (`watchdog.py board`): each session, its machine, its state (working / needs you /
+  done / blocked), its open D-ids ("needs you: #<id>, D12") and its last checked result. No milestone lines in the owner's
+  chat; they go to the board. The details (diffs, test lists, logs) stay in the session that owns the work.
 - In a message, write each D-id with its title; `dqueue ref` prints them (`dqueue ref D12 D13`).
-- The owner discusses all project work in the watchdog chat, so that he keeps the picture of what happens across the work
-  sessions. Never send him to a work session's window for a discussion. The watchdog passes his words to the session that owns the
-  work (or starts a new session when none exists), and brings back the session's questions, findings and device checks: the
-  question, the options, the recommendation, and for a device check what to do and what to look for.
-- A structured choice dialog (`AskUserQuestion`) stays in the work session's own window, so that dialogs do not pile up in the
-  watchdog chat. The session sends the watchdog one line "dialog open: <topic>"; the watchdog tells the owner in one line which
-  session waits and on what. He answers there and comes back to the watchdog. (Owner, 2026-11-30, D04 of shelf-app.)
 
 ## 3. Questions: no AskUserQuestion in the watchdog
 
@@ -52,7 +52,7 @@ The watchdog never calls it. To ask the owner, in one step:
    --default "<recommended decision>"`. `dqueue add` reads the file again, takes the next id and writes the `open` row. With no
    Inbox on this machine the row is enough. Never rename or reuse an id; never edit the queue file by hand. A question that must
    never get a default (rule 4) gets `--default "none: <why>"`.
-   A Stop hook (`watchdog.py stop-hook`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer).
+   A Stop hook (`watchdog.py stop-hook`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer). It does the same for a work session on the board: it needs `dqueue add` or `watchdog.py note --state needs-you`.
 3. The Inbox item reaches the page when the skill `triage-inbox` flushes the outbox.
 4. Set one wake-up for 2 h later: `ScheduleWakeup` (`delaySeconds=7200`) when the tool is in your list, else a one-shot
    `CronCreate`. Its prompt is `dqueue default D<nn>`.
@@ -96,9 +96,10 @@ live sessions "report here only", and retires the old session (`watchdog.py reti
   printed arguments (Desktop). From a plain terminal the default front-end runs the session in that terminal.
 - Every start line names the model: Sonnet or Opus for a session, Haiku for reader agents. **No Fable by default.** Fable only on
   the owner's word for that job; write his word in the start line.
-- The start prompt names: the model, the task, the prompt file if one exists (`.claude/docs/prompts/…`), the session title, and
-  "report to <watchdog title> only, one line per milestone; questions, findings and device checks for the owner go to the
-  watchdog; a choice dialog (`AskUserQuestion`) stays in this window, with one line 'dialog open: <topic>' to the watchdog".
+- The start prompt names: the model, the task, the prompt file if one exists (`.claude/docs/prompts/…`), the session title.
+  `watchdog.py start` adds the session id and the lines of the new model: talk to the owner in this window; when you need
+  him, record a dqueue row with your session id (`--owner`), or `note --state needs-you`, then stop; send the watchdog one line
+  only, at the end (done + result) or when blocked. `start` puts the session on the board as "working".
 - After the start, tell the owner one line: the session title and the reason.
 - With no front-end that this session can use (for example a session on the other machine): write the prompt file and the
   start line (`--dry-run` prints it); the owner opens the session.
