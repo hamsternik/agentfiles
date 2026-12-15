@@ -220,17 +220,25 @@ def check_verdict(repo, s, slug, recheck_moved_main=False):
 RECHECKS = 3
 
 
+def changed_files(repo, a, b):
+    """The paths that differ between 2 commits: no rename pairing (a rename lists its old and its new path),
+    NUL-separated (a path with a space or a non-ASCII name stays one path)."""
+    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", a, b], cwd=str(repo.root),
+                         capture_output=True, text=True, check=True).stdout
+    return [x for x in out.split("\0") if x]
+
+
 def recheck(repo, s, slug, v):
     """Main moved after a pass verdict (use cases 34-37, Nikita 2026-12-15). When the new main commits touch no
     file of the branch, merge main into the branch and run the checks again (no new verifier run); else refuse.
     Main that moves again during a re-check is re-checked again, at most RECHECKS times."""
-    fix_files = set(git(repo.root, "diff", "--name-only", v["main_sha"], v["branch_sha"]).split())
+    fix_files = set(changed_files(repo, v["main_sha"], v["branch_sha"]))
     wt = Path(s["worktree"])
     for _ in range(RECHECKS):
         main_now = repo.sha("main")
         if main_now == v["main_sha"]:
             return v
-        new_files = sorted(set(git(repo.root, "diff", "--name-only", v["main_sha"], main_now).split()))
+        new_files = sorted(set(changed_files(repo, v["main_sha"], main_now)))
         overlap = sorted(set(new_files) & fix_files)
         if overlap:
             raise Refused(f"main moved after the verdict and changed files of the branch ({', '.join(overlap)}): "
@@ -341,6 +349,8 @@ def merge_in(repo, a, s, v, mc):
     verdict = (f"pipelinev2 verdict: pass by {v['verifier']} at {v['time']}; repro main exit {v['repro']['main_exit']},"
                f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
     msg = with_verdict(a.message or f"Merge {s['branch']}: {v['scenario']}", verdict)
+    if repo.sha("main") != v["main_sha"] or repo.sha(s["branch"]) != v["branch_sha"]:
+        raise Refused("main or the branch moved during the merge step: merge again")
     p = git(mc, "merge", "--no-ff", "-q", s["branch"], "-m", msg, check=False)
     if p.returncode:
         git(mc, "merge", "--abort", check=False)

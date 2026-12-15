@@ -69,3 +69,30 @@ class MergeRecheck(Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverlapNames(Repo):
+    def test_45_a_rename_on_the_branch_and_an_edit_of_the_old_path_on_main_overlap(self):
+        self.start_with_fix()
+        git(self.wt, "mv", "other.py", "other_renamed.py")
+        git(self.wt, "commit", "-q", "-m", "rename other.py")
+        fp(self.root, "suite", "bug", "--", sys.executable, "-c", "import other_renamed; assert other_renamed.OK")
+        self.assertEqual(self.verify().returncode, 0)
+        (self.root / "other.py").write_text("OK = True\nEXTRA = 1\n")
+        git(self.root, "commit", "-q", "-am", "main edits other.py")
+        r = fp(self.root, "merge", "bug")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("other.py", r.stderr)
+
+    def test_46_a_path_with_a_space_is_one_file(self):
+        self.start_with_fix()
+        (self.wt / "my notes.txt").write_text("branch\n")
+        git(self.wt, "add", "my notes.txt")
+        git(self.wt, "commit", "-q", "-m", "branch notes")
+        self.assertEqual(self.verify().returncode, 0)
+        (self.root / "my notes.txt").write_text("main\n")
+        git(self.root, "add", "my notes.txt")
+        git(self.root, "commit", "-q", "-m", "main notes")
+        r = fp(self.root, "merge", "bug")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("my notes.txt", r.stderr)
