@@ -1,0 +1,367 @@
+"""The Bash check of the watchdog guard (rules.md, rule 1): a watchdog runs read-only and routing commands only.
+
+check(command, may_write, cwd_changes=False) gives the reason to refuse, or None to pass. A compound command (`;`, `&&`,
+`||`, `|`, `&`, a new line, `$(...)` is refused, `bash -c '...'`, `ssh host '...'`) passes only when every part passes. When
+unsure, refuse: a refused read costs one message; an allowed write breaks the rule. This is a safety net for a
+cooperating agent, not a sandbox. Standard library only.
+"""
+import os
+import re
+from pathlib import Path
+
+READ = frozenset("""
+ls gls cat gcat head ghead tail gtail wc gwc grep ggrep egrep rg cut gcut tr gtr nl column jq
+date gdate pwd echo printf test [ true false : which type stat gstat file diff du gdu df ps pgrep uname whoami
+hostname id basename dirname realpath readlink sleep sha256sum shasum md5 lsof cd export unset
+find gfind sed gsed
+""".split())
+# find and sed write only with these arguments
+FIND_WRITE = frozenset("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
+GIT_READ = frozenset("""status log diff show rev-parse rev-list ls-files ls-tree ls-remote cat-file blame describe shortlog
+grep for-each-ref merge-base name-rev show-ref diff-tree count-objects whatchanged""".split())
+GIT_LIST_ONLY = {"worktree": {"list"}, "stash": {"list"}, "remote": {"-v", "--verbose", "show"},
+                 "config": {"--get", "--get-all", "--list", "-l"}, "tag": {"-l", "--list"},
+                 "branch": {"-a", "-r", "-v", "-vv", "-l", "--list", "--show-current", "--all", "--remotes",
+                            "--verbose", "--merged", "--no-merged", "--contains"}}
+GH_READ = {"pr": {"view", "list", "diff", "checks", "status"}, "issue": {"view", "list", "status"},
+           "run": {"view", "list"}, "repo": {"view"}, "api": None}
+GH_API_WRITE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # also the attached forms: -XPOST
+# routing: the commands a watchdog uses to send the work on
+WATCHDOG_PY = frozenset("status restore start handoff ready retire whatsup help".split())
+REX = frozenset("whoami hosts ls list session window capture wait events actions focus".split())
+AF = frozenset("help inbox versions health doctor projects".split())
+SSH_FLAGS = frozenset("-T -q -n -4 -6 -v".split())  # any other ssh option can run a local command or open a tunnel
+SSH_WITH_ARG = frozenset("-p -i -l".split())
+SSH_OPTIONS = ("BatchMode=", "ConnectTimeout=", "StrictHostKeyChecking=")
+UNSAFE_ENV = re.compile(r"^(PATH|BASH_ENV|ENV|PAGER|EDITOR|VISUAL|IFS|LD_\w*|DYLD_\w*|GIT_\w*|SSH_\w*)=")
+TRUSTED_DIRS = ("/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin")
+SAFE_SED = (r"(\d+|\$)?(,(\d+|\$))?[pdq]", r"s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpIiMm0-9]*")  # a print or a plain substitution
+SUBCOMMAND_READ = frozenset("list ls info show rename current get".split())
+GIT_RISKY = ("--ext-diff", "--textconv", "-O", "--open-files-in-pager", "--output")
+SHELLS = frozenset("sh bash zsh".split())
+
+SPLIT = ";&|\n()"
+KEYWORDS = frozenset("if then elif else fi while until do done { } ! time".split())
+REDIRECT = re.compile(r"^(\d*|&|\{\w+\})(>>?|>\||<>|<<<?|<<|<)(.*)$", re.S)
+ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+
+
+class Unsure(Exception):
+    """The command text is not safe to read: refuse."""
+
+
+def _parse(text):
+    """Split text into segments; a segment is (words, redirects). Quotes are removed from the words. Raises Unsure for
+    `$(`, a back tick, `<(`, a quote that stays open and a heredoc that the shell would expand and run."""
+    segs, words, redirs, heredocs = [], [], [], []
+    cur = raw = None  # the word as it is (quotes removed) and as typed
+    waiting = None  # a redirect operator that waits for its target word
+    i, n = 0, len(text)
+
+    def end_word():
+        nonlocal cur, raw, waiting
+        if cur is None:
+            return
+        m = REDIRECT.match(raw)
+        if waiting:
+            op, target, delim_raw = waiting, cur, raw
+            waiting = None
+        elif m:
+            op, target, delim_raw = m.group(2), cur[len(m.group(1)) + len(m.group(2)):], m.group(3)
+            if not target:
+                waiting = op
+                cur = raw = None
+                return
+        else:
+            words.append(cur)
+            cur = raw = None
+            return
+        if op == "<<":
+            heredocs.append(delim_raw)
+        else:
+            redirs.append((op, target))
+        cur = raw = None
+
+    def end_segment():
+        nonlocal words, redirs
+        end_word()
+        if words or redirs:
+            segs.append((words, redirs))
+        words, redirs = [], []
+
+    def add(chars, typed):
+        nonlocal cur, raw
+        cur, raw = (cur or "") + chars, (raw or "") + typed
+
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            add(text[i + 1], text[i:i + 2])
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                raise Unsure("a quote stays open")
+            add(text[i + 1:j], text[i:j + 1])
+            i = j + 1
+        elif c == '"':
+            j, buf = i + 1, ""
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    buf, j = buf + text[j + 1], j + 2
+                    continue
+                if text[j] == "`" or text.startswith("$(", j):
+                    raise Unsure("a command substitution")
+                buf, j = buf + text[j], j + 1
+            if j >= n:
+                raise Unsure("a quote stays open")
+            add(buf, text[i:j + 1])
+            i = j + 1
+        elif c == "`" or text.startswith(("$(", "<(", ">("), i):
+            raise Unsure("a command substitution")
+        elif c in " \t":
+            end_word()
+            i += 1
+        elif c in SPLIT and not _redirect_char(c, text, i, raw):
+            end_segment()
+            i += 1
+            if c == "\n":
+                for delim in heredocs:
+                    i = _skip_heredoc(text, i, delim)
+                heredocs = []
+        else:
+            add(c, c)
+            i += 1
+    end_segment()
+    return segs
+
+
+def _redirect_char(c, text, i, raw):
+    """True for `&` or `|` that belongs to a redirect: 2>&1, >&2, &>file, >|file."""
+    before = (raw or "")[-1:]
+    return (c == "&" and (before in (">", "<") or text[i + 1:i + 2] == ">")) or (c == "|" and before == ">")
+
+
+def _skip_heredoc(text, i, delim):
+    """Skip a heredoc body from i to its closing line; return the index after it. A body is data when the delimiter was
+    quoted; otherwise a `$(` or a back tick in it would run: Unsure."""
+    word = delim.strip("'\"\\")
+    lines, j = [], i
+    while j <= len(text):
+        k = text.find("\n", j)
+        line = text[j:] if k < 0 else text[j:k]
+        j = len(text) + 1 if k < 0 else k + 1
+        if line.strip() == word:
+            break
+        lines.append(line)
+    else:
+        raise Unsure("a heredoc is not closed")
+    body = "\n".join(lines)
+    if delim == word and ("`" in body or "$(" in body):
+        raise Unsure("a command substitution in a heredoc")
+    return min(j, len(text))
+
+
+def check(command, may_write, cwd_changed=False, remote=False):
+    """The reason to refuse command, or None. may_write(path) says whether a redirect may write that path."""
+    try:
+        segs = _parse(command)
+    except Unsure as e:
+        return f"{e}: not checked"
+    for words, redirs in segs:
+        why = _segment(words, redirs, may_write, cwd_changed, remote)
+        if why:
+            return why
+        if words and words[0] == "cd":
+            cwd_changed = True
+    return None
+
+
+def _target_ok(op, target, may_write, cwd_changed):
+    if op in ("<", "<<<"):
+        return True
+    if target in ("/dev/null", "/dev/stderr", "/dev/stdout") or re.fullmatch(r"&\d", target):
+        return True
+    if not target or any(c in target for c in "$*?[]{}"):
+        return False
+    path = os.path.expanduser(target)
+    if cwd_changed and not os.path.isabs(path):
+        return False
+    return may_write(Path(path))
+
+
+def _segment(words, redirs, may_write, cwd_changed, remote=False):
+    for op, target in redirs:
+        if not _target_ok(op, target, may_write, cwd_changed):
+            return f"`{op} {target}` writes a file that is not a file of the watchdog"
+    while words and (words[0] in KEYWORDS or ASSIGN.match(words[0])):
+        if UNSAFE_ENV.match(words[0]):
+            return f"`{words[0]}` changes how a program runs"
+        words = words[1:]
+    if not words:
+        return None
+    if words[0] in ("for", "case", "select", "function"):
+        return None if words[0] == "for" and len(words) > 2 and words[2] == "in" else f"`{words[0]}` is not checked"
+    text = " ".join(words)
+    name = _command_name(words[0])
+    if not name:
+        return f"`{text}`: the command name is not known"
+    args = words[1:]
+    if name == "export" and any(UNSAFE_ENV.match(a) for a in args):
+        return f"`{text}`: changes how a program runs"
+    if remote and name in ROUTING:
+        return f"`{text}`: the other machine is read-only (rules.md, rule 9)"
+    handler = HANDLERS.get(name)
+    if handler:
+        why = handler(args, may_write)
+    elif name in READ:
+        why = _read(name, args)
+    else:
+        why = "this program is not on the list of read-only and routing commands"
+    return f"`{text}`: {why}" if why else None
+
+
+def _command_name(word):
+    """The program name of a command word, or None when the word is not a known place: a path must lead to a system folder
+    or to ~/.claude/skills or ~/.local/bin."""
+    if re.match(r"^(\$HOME|\$\{HOME\})", word):
+        word = "~" + re.sub(r"^(\$HOME|\$\{HOME\})", "", word)
+    if "$" in word or not word:
+        return None
+    if "/" not in word:
+        return word
+    path = os.path.expanduser(word)
+    home = os.path.expanduser("~")
+    folder = os.path.dirname(path)
+    if folder in TRUSTED_DIRS or folder == f"{home}/.local/bin" or path.startswith(f"{home}/.claude/skills/"):
+        return os.path.basename(path)
+    return None
+
+
+def _read(name, args):
+    if name in ("find", "gfind") and FIND_WRITE & set(args):
+        return "find writes with this argument"
+    if name in ("sed", "gsed"):
+        return _sed(args)
+    if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
+        return "tail -f does not end"
+    if name in ("date", "gdate") and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
+        return "date -s sets the clock"
+    if name == "hostname" and args:
+        return "hostname with an argument sets the name"
+    return None
+
+
+def _sed(args):
+    """sed passes with -n/-E/-r and one script of a print, delete, quit or a plain substitution: the w and e commands
+    write a file or run a command, and so do -i and -f."""
+    rest = [a for a in args if a not in ("-n", "-E", "-r", "-s", "--quiet", "--silent", "--regexp-extended")]
+    script = next((a for a in rest if not a.startswith("-")), None)
+    if script is None or any(a.startswith("-") and a != "--" for a in rest):
+        return "sed passes only with -n and a print or a plain substitution script"
+    if not any(re.fullmatch(pat, script) for pat in SAFE_SED):
+        return "this sed script may write a file or run a command"
+    return None
+
+
+def _git(args, _):
+    i = 0
+    while i < len(args) and args[i].startswith("-"):  # global options: only -C <dir> and --no-pager
+        if args[i] == "-C" and i + 1 < len(args):
+            i += 2
+        elif args[i] in ("--no-pager", "-P", "--no-optional-locks"):
+            i += 1
+        else:
+            return f"git option {args[i]} is not allowed"
+    if i >= len(args):
+        return None
+    sub, rest = args[i], args[i + 1:]
+    if any(a.startswith(GIT_RISKY) for a in rest):
+        return "this git argument writes a file or runs a program"
+    if sub in GIT_READ:
+        return None
+    allowed = GIT_LIST_ONLY.get(sub)
+    if allowed is None:
+        return f"git {sub} changes state"
+    if sub in ("worktree", "stash"):
+        return None if rest[:1] and rest[0] in allowed else f"git {sub} changes state"
+    if sub == "remote":
+        return None if rest in ([], ["-v"], ["--verbose"]) or rest[:1] == ["show"] else "git remote changes state"
+    if sub == "config":
+        return None if len(rest) == 2 and rest[0] in allowed and not rest[1].startswith("-") else "git config changes state"
+    return None if all(a in allowed for a in rest) else f"git {sub} changes state"  # branch, tag: list only
+
+
+def _uniq(args, _):  # a second file argument is the output file
+    return "uniq writes the output file" if len([a for a in args if not a.startswith("-")]) > 1 else None
+
+
+def _sort(args, _):
+    bad = any(re.match(r"^-[a-zA-Z]*o", a) or a.startswith(("--output", "--compress-program")) for a in args)
+    return "sort writes a file or runs a program with this argument" if bad else None
+
+
+def _gh(args, _):
+    if not args or args[0] not in GH_READ:
+        return "gh: only read commands"
+    if args[0] == "api":
+        return "gh api writes with this argument" if any(a.startswith(GH_API_WRITE) for a in args) else None
+    return None if len(args) > 1 and args[1] in GH_READ[args[0]] else f"gh {args[0]}: only read commands"
+
+
+ROUTING = frozenset("dqueue watchdog.py rex af ssh".split())
+
+
+def _rex(args, _):
+    if not args or args[0] not in REX:
+        return "rex: this subcommand is not a routing command"
+    if args[0] == "hosts" and len(args) > 1 and args[1] not in SUBCOMMAND_READ:
+        return "rex hosts: only list"
+    if args[0] in ("session", "window") and (len(args) < 2 or args[1] not in SUBCOMMAND_READ):
+        return f"rex {args[0]}: only list, info and rename"
+    return None
+
+
+def _first_arg_in(allowed, label, deny=()):
+    def handler(args, _):
+        if not args or args[0] not in allowed:
+            return f"{label}: this subcommand is not a routing command"
+        return "this argument changes a file" if any(a in deny for a in args) else None
+    return handler
+
+
+def _ssh(args, may_write):
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] in SSH_FLAGS:
+            i += 1
+        elif args[i] in SSH_WITH_ARG:
+            i += 2
+        elif args[i] == "-o" and i + 1 < len(args) and args[i + 1].startswith(SSH_OPTIONS):
+            i += 2
+        else:
+            return f"ssh {args[i]} can run a local command or open a tunnel"
+    if i >= len(args) or "$" in args[i] or args[i].startswith("-"):
+        return "ssh host is not known"
+    remote = " ".join(args[i + 1:])
+    if not remote.strip():
+        return "ssh without a remote command is a shell"
+    return check(remote, lambda _p: False, remote=True)  # the other machine is read-only (rule 9)
+
+
+def _shell(args, may_write):
+    if len(args) >= 2 and args[0] == "-c":
+        return check(args[1], may_write)
+    return "a shell runs only with -c '<command>'"
+
+
+HANDLERS = {
+    "git": _git, "gh": _gh, "ssh": _ssh,
+    "bash": _shell, "sh": _shell, "zsh": _shell,
+    "dqueue": lambda a, w: None,
+    "watchdog.py": _first_arg_in(WATCHDOG_PY, "watchdog.py", deny=("--install",)),
+    "rex": _rex,
+    "af": _first_arg_in(AF, "af", deny=("--record", "--fix", "--apply")),
+    "tailscale": _first_arg_in(frozenset(("status", "ip", "whois", "ping", "version")), "tailscale"),
+    "uniq": _uniq, "guniq": _uniq, "sort": _sort, "gsort": _sort,
+}
