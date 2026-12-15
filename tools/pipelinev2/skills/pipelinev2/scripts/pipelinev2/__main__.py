@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Fix pipeline: a found defect → worktree fix → independent verify of the failing scenario → merge into main.
+
+    pipelinev2 start  <slug> --by <builder>                 # .claude/worktrees/<slug> on branch fix/<slug> from main
+    pipelinev2 repro  <slug> [--file P]... -- <cmd...>      # the scenario: must FAIL on main, PASS on the branch
+    pipelinev2 suite  <slug> -- <cmd...>                     # a suite that must pass on the branch (repeatable)
+    pipelinev2 verify <slug> --verifier <who> --scenario <text>   # run by an independent verifier, writes the verdict
+    pipelinev2 merge  <slug> [--message M]                  # only with a pass verdict for the current branch and main
+    pipelinev2 status [<slug>] [--json]
+
+`--file P`: a file of the branch (a new test) that the repro needs; verify copies it into the main checkout.
+Commands run in clean detached checkouts (never in the shared checkout); `{root}` in a command is that checkout.
+State: <git common dir>/pipelinev2/<slug>/ (state.json, verdict.json, logs); never committed.
+Standard library only, Python 3.9+, no project constants.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+class Refused(Exception):
+    pass
+
+
+def git(cwd, *args, check=True):
+    p = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+    if check and p.returncode:
+        raise Refused(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
+    return p.stdout.strip() if check else p
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+class Repo:
+    def __init__(self, cwd):
+        common = Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        self.common = common
+        self.main_checkout = None
+        for block in git(cwd, "worktree", "list", "--porcelain").split("\n\n"):
+            lines = dict(l.split(" ", 1) for l in block.splitlines() if " " in l)
+            if lines.get("branch") == "refs/heads/main":
+                self.main_checkout = Path(lines["worktree"])
+        # the folder of the repo (the first worktree): the base of .claude/worktrees/ and of the git commands. A
+        # checkout on main is not needed: another session may have left the shared checkout on its own branch.
+        self.root = Path(git(cwd, "worktree", "list", "--porcelain").split("\n", 1)[0].split(" ", 1)[1])
+
+    def dir(self, slug):
+        return self.common / "pipelinev2" / slug
+
+    def worktree(self, slug):
+        return self.root / ".claude" / "worktrees" / slug
+
+    def load(self, slug, name="state.json"):
+        p = self.dir(slug) / name
+        return json.loads(p.read_text()) if p.exists() else None
+
+    def save(self, slug, data, name="state.json"):
+        self.dir(slug).mkdir(parents=True, exist_ok=True)
+        (self.dir(slug) / name).write_text(json.dumps(data, indent=2) + "\n")
+
+    def state(self, slug):
+        s = self.load(slug)
+        if s is None:
+            raise Refused(f"no fix '{slug}': run start first")
+        return s
+
+    def sha(self, ref):
+        return git(self.root, "rev-parse", ref)
+
+
+def cmd_start(repo, a):
+    branch = f"fix/{a.slug}"
+    wt = repo.worktree(a.slug)
+    if repo.load(a.slug) or wt.exists() or git(repo.root, "branch", "--list", branch):
+        raise Refused(f"'{a.slug}' exists (state, folder {wt} or branch {branch})")
+    base = repo.sha("main")
+    git(repo.root, "worktree", "add", "-q", str(wt), "-b", branch, base)
+    repo.save(a.slug, {"slug": a.slug, "branch": branch, "worktree": str(wt), "builder": a.by, "base": base,
+                       "started": now(), "repro": None, "suites": []})
+    print(f"started {a.slug}: {wt} on {branch} from main {base[:7]}")
+
+
+def cmd_repro(repo, a):
+    s = repo.state(a.slug)
+    if not a.cmd:
+        raise Refused("give the repro command after --")
+    s["repro"] = {"files": a.file, "cmd": a.cmd}
+    repo.save(a.slug, s)
+    print(f"repro of {a.slug}: {' '.join(a.cmd)} (files: {', '.join(a.file) or 'none'})")
+
+
+def cmd_suite(repo, a):
+    s = repo.state(a.slug)
+    if not a.cmd:
+        raise Refused("give the suite command after --")
+    s["suites"].append(a.cmd)
+    repo.save(a.slug, s)
+    print(f"suite {len(s['suites'])} of {a.slug}: {' '.join(a.cmd)}")
+
+
+def run_in(checkout, cmd, log):
+    argv = [c.replace("{root}", str(checkout)) for c in cmd]
+    env = dict(os.environ, FIXPIPE_ROOT=str(checkout), PYTHONDONTWRITEBYTECODE="1")
+    with open(log, "w") as fh:
+        fh.write(f"$ {' '.join(argv)}  (cwd {checkout})\n")
+        fh.flush()
+        p = subprocess.run(argv, cwd=str(checkout), stdout=fh, stderr=subprocess.STDOUT, env=env)
+    return p.returncode
+
+
+def checkout(repo, slug, name, sha):
+    path = repo.dir(slug) / name
+    if path.exists():
+        git(repo.root, "worktree", "remove", "--force", str(path), check=False)
+        shutil.rmtree(path, ignore_errors=True)
+    git(repo.root, "worktree", "add", "-q", "--detach", str(path), sha)
+    return path
+
+
+def cmd_verify(repo, a):
+    s = repo.state(a.slug)
+    if not s["repro"]:
+        raise Refused(f"no repro recorded for {a.slug}: run repro first")
+    if a.verifier.strip() == s["builder"].strip():
+        raise Refused(f"the verifier must be independent of the builder ({s['builder']})")
+    wt = Path(s["worktree"])
+    if wt.exists() and git(wt, "status", "--porcelain"):
+        raise Refused(f"{wt} has uncommitted changes: commit them first (the verdict covers commits only)")
+    main_sha, branch_sha = repo.sha("main"), repo.sha(s["branch"])
+    d = repo.dir(a.slug)
+    reasons = []
+    main_co = checkout(repo, a.slug, "run-main", main_sha)
+    branch_co = checkout(repo, a.slug, "run-branch", branch_sha)
+    try:
+        for f in s["repro"]["files"]:
+            blob = subprocess.run(["git", "show", f"{branch_sha}:{f}"], cwd=str(repo.root),
+                                  capture_output=True, check=True).stdout
+            (main_co / f).parent.mkdir(parents=True, exist_ok=True)
+            (main_co / f).write_bytes(blob)
+        main_exit = run_in(main_co, s["repro"]["cmd"], d / "repro-main.log")
+        branch_exit = run_in(branch_co, s["repro"]["cmd"], d / "repro-branch.log")
+        if main_exit == 0:
+            reasons.append("the repro does not fail on main: it does not show the defect")
+        if branch_exit != 0:
+            reasons.append(f"the repro fails on the branch (exit {branch_exit})")
+        suites = []
+        for i, cmd in enumerate(s["suites"], 1):
+            code = run_in(branch_co, cmd, d / f"suite-{i}.log")
+            suites.append({"cmd": cmd, "exit": code, "log": str(d / f"suite-{i}.log")})
+            if code:
+                reasons.append(f"suite {i} fails on the branch (exit {code}): {' '.join(cmd)}")
+    finally:
+        for co in (main_co, branch_co):
+            git(repo.root, "worktree", "remove", "--force", str(co), check=False)
+    v = {"slug": a.slug, "result": "fail" if reasons else "pass", "reasons": reasons, "verifier": a.verifier,
+         "verifier_session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "builder": s["builder"],
+         "scenario": a.scenario, "main_sha": main_sha, "branch_sha": branch_sha, "time": now(),
+         "repro": {"cmd": s["repro"]["cmd"], "files": s["repro"]["files"], "main_exit": main_exit,
+                   "branch_exit": branch_exit, "logs": [str(d / "repro-main.log"), str(d / "repro-branch.log")]},
+         "suites": suites}
+    repo.save(a.slug, v, "verdict.json")
+    print(f"verdict {a.slug}: {v['result'].upper()} · repro main exit {main_exit}, branch exit {branch_exit} · "
+          f"suites {sum(1 for x in suites if x['exit'] == 0)}/{len(suites)} pass · main {main_sha[:7]} branch {branch_sha[:7]}")
+    for r in reasons:
+        print(f"  - {r}")
+    return 0 if not reasons else 1
+
+
+TRAILER = re.compile(r"^[A-Za-z][A-Za-z0-9-]*: \S")
+
+
+def with_verdict(message, verdict):
+    """The verdict line goes before a last paragraph of git trailers (Co-Authored-By: ...), so the trailers stay
+    at the end of the commit message; with no trailers it is the last paragraph."""
+    paras = message.rstrip("\n").split("\n\n")
+    last = paras[-1].splitlines()
+    if len(paras) > 1 and last and all(TRAILER.match(l) for l in last):
+        return "\n\n".join(paras[:-1] + [verdict, paras[-1]])
+    return "\n\n".join(paras + [verdict])
+
+
+def cmd_merge(repo, a):
+    s = repo.state(a.slug)
+    v = repo.load(a.slug, "verdict.json")
+    if not v:
+        raise Refused(f"no verdict for {a.slug}: an independent verifier runs verify first")
+    if v["result"] != "pass":
+        raise Refused(f"the verdict is {v['result']}: {'; '.join(v['reasons'])}")
+    if v["verifier"].strip() == s["builder"].strip():
+        raise Refused("the verdict is not independent (verifier = builder)")
+    if repo.sha(s["branch"]) != v["branch_sha"]:
+        raise Refused(f"{s['branch']} moved after the verdict: verify again")
+    if repo.sha("main") != v["main_sha"]:
+        raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+    temp = None
+    mc = repo.main_checkout
+    if mc is None:                                   # no checkout on main: merge in a temporary one, then remove it
+        temp = repo.dir(a.slug) / "merge-main"
+        if temp.exists():
+            git(repo.root, "worktree", "remove", "--force", str(temp), check=False)
+            shutil.rmtree(temp, ignore_errors=True)
+        git(repo.root, "worktree", "add", "-q", str(temp), "main")
+        mc = temp
+    try:
+        return merge_in(repo, a, s, v, mc)
+    finally:
+        if temp is not None:
+            git(repo.root, "worktree", "remove", "--force", str(temp), check=False)
+
+
+def merge_in(repo, a, s, v, mc):
+    upstream = git(mc, "rev-parse", "--abbrev-ref", "main@{upstream}", check=False)
+    upstream = upstream.stdout.strip() if upstream.returncode == 0 else ""
+    if upstream:
+        remote = upstream.split("/", 1)[0]
+        git(mc, "fetch", "-q", remote)
+        if git(mc, "merge-base", "--is-ancestor", upstream, "main", check=False).returncode:
+            raise Refused(f"{upstream} has commits that main has not: pull main, then verify again")
+    verdict = (f"pipelinev2 verdict: pass by {v['verifier']} at {v['time']}; repro main exit {v['repro']['main_exit']},"
+               f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
+    msg = with_verdict(a.message or f"Merge {s['branch']}: {v['scenario']}", verdict)
+    p = git(mc, "merge", "--no-ff", "-q", s["branch"], "-m", msg, check=False)
+    if p.returncode:
+        git(mc, "merge", "--abort", check=False)
+        raise Refused(f"the merge stopped (local changes or a conflict in {mc}): {p.stderr.strip() or p.stdout.strip()}")
+    merged = repo.sha("main")
+    pushed = "no upstream"
+    if upstream:
+        p = git(mc, "push", "-q", remote, "main", check=False)
+        pushed = "pushed" if p.returncode == 0 else f"PUSH FAILED: {p.stderr.strip()}"
+    wt = Path(s["worktree"])
+    removed = "kept"
+    if wt.exists() and git(mc, "worktree", "remove", str(wt), check=False).returncode == 0:
+        git(mc, "branch", "-d", "-q", s["branch"], check=False)
+        removed = "removed"
+    s.update({"merged": merged, "merged_at": now(), "push": pushed})
+    repo.save(a.slug, s)
+    print(f"merged {a.slug}: main {merged[:7]} · {pushed} · worktree {removed}")
+    return 0 if pushed in ("pushed", "no upstream") else 1
+
+
+def cmd_status(repo, a):
+    slugs = [a.slug] if a.slug else sorted(p.name for p in (repo.common / "pipelinev2").glob("*") if p.is_dir())
+    out = {x: {"state": repo.load(x), "verdict": repo.load(x, "verdict.json")} for x in slugs}
+    if a.json:
+        print(json.dumps(out[a.slug] if a.slug else out, indent=2))
+        return 0
+    for x, d in out.items():
+        st, v = d["state"] or {}, d["verdict"]
+        phase = "merged" if st.get("merged") else (f"verdict {v['result']}" if v else
+                                                  ("repro set" if st.get("repro") else "building"))
+        print(f"{x}: {phase} · {st.get('branch', '?')} · builder {st.get('builder', '?')}"
+              + (f" · verifier {v['verifier']}" if v else ""))
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, cmd = argv[:i], argv[i + 1:]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("start"); p.add_argument("slug"); p.add_argument("--by", required=True)
+    p = sub.add_parser("repro"); p.add_argument("slug"); p.add_argument("--file", action="append", default=[])
+    p = sub.add_parser("suite"); p.add_argument("slug")
+    p = sub.add_parser("verify"); p.add_argument("slug"); p.add_argument("--verifier", required=True)
+    p.add_argument("--scenario", required=True)
+    p = sub.add_parser("merge"); p.add_argument("slug"); p.add_argument("--message")
+    p = sub.add_parser("status"); p.add_argument("slug", nargs="?"); p.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    a.cmd = cmd
+    try:
+        repo = Repo(Path.cwd())
+        return {"start": cmd_start, "repro": cmd_repro, "suite": cmd_suite, "verify": cmd_verify,
+                "merge": cmd_merge, "status": cmd_status}[a.command](repo, a) or 0
+    except Refused as e:
+        print(f"pipelinev2: refused: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

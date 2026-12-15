@@ -45,7 +45,7 @@ config/brew-versions.*  Homebrew snapshot per role (af versions --record)
 apple/                  simulator runtimes pinned by build
 services/us-gateway/    gluetun compose files (VPN egress + HTTP proxy)
 services/launchd/       health + cleanup agent templates
-claude/CLAUDE.host.md   global rules for agents running on the host
+claude/CLAUDE.host.md   host rules for agents; step 80 links it to ~/.claude/CLAUDE.host.md (imported by the user CLAUDE.md)
 claude/skills/          Claude skills the inbox step links into ~/.claude/skills (triage-inbox)
 claude/inbox/           the page that holds the Claude Inbox db (no interface)
 schemas/                example .agent/project.yaml for project repos

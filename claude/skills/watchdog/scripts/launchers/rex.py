@@ -11,6 +11,7 @@ is the project name, the search above applies. REX_SESSION never chooses it.
 """
 import json
 import os
+import pwd
 import re
 import shlex
 import subprocess
@@ -56,13 +57,38 @@ def _rex(args):
     return r.stdout
 
 
+
+
+# After claude exits the window keeps the user's login shell, in the same folder. The argv follows as items, so a prompt
+# with quotes, `$` or new lines needs no quoting. No `exec` before claude: the shell must run after it.
+SHELL_AFTER = ["sh", "-c", 'shell=$1; shift; "$@"; exec "$shell" -l', "sh"]
+SHELLS = frozenset({"fish", "zsh", "bash", "sh", "dash", "ksh", "tcsh"})
+
+
+def login_shell():
+    """The login shell in the user record (`pwd` reads the macOS directory): $SHELL can differ (zsh in a fish login).
+    Then $SHELL, then /bin/sh."""
+    try:
+        found = pwd.getpwuid(os.getuid()).pw_shell
+    except KeyError:
+        found = ""
+    return found or os.environ.get("SHELL") or "/bin/sh"
+
+
+def _ppids():
+    out = subprocess.run(["ps", "-axo", "pid=,ppid="], text=True, capture_output=True).stdout
+    return {int(a): int(b) for a, b in (line.split() for line in out.splitlines() if line.strip())}
+
+
 class Rex:
     name = "rex"
     caps = CAPS
 
-    def __init__(self, session=None, run=None):
+    def __init__(self, session=None, run=None, ppids=None, shell=None):
         self.session = session
         self.run = run or _rex
+        self.shell = shell or login_shell  # callable: the path of the login shell
+        self.ppids = ppids or _ppids  # callable: {pid: parent pid} of every process (the tests pass a table)
 
     def _sessions(self):
         """{session id: label} of every Rex session."""
@@ -149,10 +175,19 @@ class Rex:
         if not self.session or self.session == self._main(project_dir)[1]:
             self._project_session(project_dir)
 
+    def _argv(self, plan, name):
+        """plan["argv"]; its prompt (the last item, when the plan says it has one) ends with the Rex session label to
+        keep: the Rex start hook tells each new claude to rename the session, and the label is the project's name."""
+        argv = list(plan["argv"])
+        keep = name if not self.session else None if self.session.startswith("session:") else self.session
+        if plan.get("has_prompt") and keep:
+            argv[-1] += f" Keep the Rex session label `{keep}`: do not run `rex session rename`."
+        return argv
+
     def start(self, plan):
         label, cwd = plan["window_label"], plan["project_dir"]
-        tail = ["-c", cwd, "--keep-open", "--", *plan["argv"]]  # the prompt stays the last item, after `--`
         main, name = self._main(cwd)
+        tail = ["-c", cwd, "--keep-open", "--", *SHELL_AFTER, self.shell(), *self._argv(plan, name)]
         session = self._target_session(cwd)
         if session is None:
             before = set(self._sessions())
@@ -182,10 +217,27 @@ class Rex:
         return json.loads(self.run(["block", "call", "-s", session, "-b", block, "process"]))
 
     def _ended(self, session, block):
+        """No process in the block, or a shell with nothing below it (claude has exited)."""
         try:
-            return "child" not in self._process(session, block)
-        except (TypeError, ValueError, RexError):
+            child = self._process(session, block).get("child")
+            if not child:
+                return True
+            if Path(child.get("path") or child.get("name") or "").name not in SHELLS:
+                return False  # claude itself (a window of the old kind) or another program
+            table = self.ppids()
+            return not any(self._below(pid, child["pid"], table) for pid in table)
+        except (AttributeError, TypeError, ValueError, RexError):
             return False  # unknown: never rename it
+
+    def _below(self, pid, ancestor, table=None):
+        """True when pid is a descendant of ancestor (not ancestor itself)."""
+        seen = set()
+        while pid in table and pid not in seen:
+            seen.add(pid)
+            pid = table[pid]
+            if pid == ancestor:
+                return True
+        return False
 
     @staticmethod
     def _pids(proc):
@@ -194,6 +246,8 @@ class Rex:
         return {(proc.get(k) or {}).get("pid") for k in ("child", "foreground")} - {None}
 
     def find_pane(self, pid):
+        """The pane of a process: the process of the block, or one below it (claude runs below the shell wrapper)."""
+        table = self.ppids()
         sessions = self._sessions()
         # the pid identifies the pane: a `session=` that matches nothing (an old label) searches every session
         for session in (self.session and self._matching(sessions)) or sessions:
@@ -205,7 +259,7 @@ class Rex:
                             pids = self._pids(self._process(session, b["block_id"]))
                         except (AttributeError, KeyError, TypeError, ValueError, RexError):
                             continue
-                        if pid in pids:
+                        if pid in pids or any(self._below(pid, p, table) for p in pids):
                             return Pane(session=session, window=w["window_id"], label=w.get("label", ""),
                                         block=b["block_id"])
         return None

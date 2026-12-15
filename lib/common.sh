@@ -213,6 +213,15 @@ install_watchdog_skill() {
     relink_old "$AF_ROOT/tools/dqueue/bin/dqueue" "$HOME/.local/bin/dqueue"
     link_ours "$dq/scripts/bin/dqueue" "$HOME/.local/bin/dqueue"
   fi
+  # The fix pipeline (tools/pipelinev2, same layout): its skill and the `pipelinev2` CLI.
+  local pv="$AF_ROOT/tools/pipelinev2/skills/pipelinev2"
+  if [[ -d "$pv" ]]; then
+    link_ours "$pv" "$skills/pipelinev2"
+  fi
+  if [[ -x "$pv/scripts/bin/pipelinev2" ]]; then
+    run mkdir -p "$HOME/.local/bin"
+    link_ours "$pv/scripts/bin/pipelinev2" "$HOME/.local/bin/pipelinev2"
+  fi
 }
 
 # Remove <target> when it is a link to <old src> (a path of this clone that

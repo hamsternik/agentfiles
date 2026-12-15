@@ -1,0 +1,14 @@
+#!/usr/bin/env -S PATH=${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin uv run --script
+# /// script
+# requires-python = "==3.15.*"
+# dependencies = []
+# ///
+"""pipelinev2 launcher: run it by its path (or through a link); it finds the package next to it.
+uv runs it on the Python of the header above."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from pipelinev2.__main__ import main  # noqa: E402
+
+sys.exit(main())

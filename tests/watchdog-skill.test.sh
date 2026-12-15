@@ -40,6 +40,9 @@ check "SKILL.md names the dqueue skill"         holds "$skill/SKILL.md" "skill \
 check "SKILL.md: the Inbox item of a new row"   holds "$skill/SKILL.md" "inbox add --type decision"
 check "SKILL.md: the Inbox answer"              holds "$skill/SKILL.md" "inbox answer"
 check "SKILL.md: machine from the hostname"     holds "$skill/SKILL.md" "hostname"
+check "no \"Ask for the commit\" in the skill"  lacks "$skill" 'Ask (for|the owner[a-z ]* for) the commit'
+check "no commit gate on the owner's word"      lacks "$skill" "[Cc]ommit (the project part )?only on the owner's word"
+check "no push-only-on-word rule"               lacks "$skill" 'push only on the owner.s word'
 check "no queue template in the skill"          [ ! -e "$skill/templates/queue.md" ]
 for fe in "--frontend rex" "--frontend desktop" "--dry-run" "detach_session" "start_session"; do
   check "SKILL.md names $fe"                    holds "$skill/SKILL.md" "$fe"
@@ -56,10 +59,12 @@ for anchor in \
   "dqueue default" \
   "ScheduleWakeup" \
   "CronCreate" \
-  "one line per milestone" \
-  "each id with" \
-  "The owner discusses all project work in the watchdog chat" \
-  "dialog open: <topic>" \
+  "Silent board, one work session at a time" \
+  "one line only" \
+  "write each D-id with its title" \
+  "talks to that session directly" \
+  "ONE table" \
+  "watchdog.py note --state needs-you" \
   "Check before passing on" \
   "No polling" \
   "50 % of the context window" \
@@ -69,7 +74,9 @@ for anchor in \
   "No Fable by default" \
   "master or slave" \
   "credential cache" \
-  "push only on the owner's word" \
+  "A work session commits its own work without asking" \
+  "It pushes per the project's push policy" \
+  "with none, only on the owner's word" \
   "triage-inbox" \
   "Bulk AI jobs" \
   "Deleting files" \

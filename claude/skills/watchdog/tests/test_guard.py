@@ -304,7 +304,7 @@ class TestInstall(Base):
         self.assertEqual(self.install().returncode, 0)
         data = json.loads(self.settings.read_text())
         self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
-        self.assertEqual(data["hooks"]["Stop"], [{"hooks": []}])
+        self.assertEqual(data["hooks"]["Stop"][0], {"hooks": []})  # the Stop hook of the question rows is added after it
         self.assertEqual(data["hooks"]["PreToolUse"][0], other)
         self.assertEqual(len(self.entries()), 1)
 

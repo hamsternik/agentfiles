@@ -18,8 +18,28 @@ INBOX_ID = re.compile(r"\s*· Inbox (I-\d{8}-[0-9a-f]{4})$")
 D_ID = re.compile(r"(?:^|[^A-Za-z0-9])D(\d+)")
 _SPLIT = re.compile(r"(?<!\\)\|")
 _DONE = re.compile(r"^(decided|default taken) (\d{4}-\d{2}-\d{2})")
+_OBSOLETE = re.compile(r"^obsolete (\d{4}-\d{2}-\d{2}): replaced by (D\d+)")
+_REPLACES = re.compile(r"\(replaces (D\d+)\)\s*$")
 _PREFIX = re.compile(r"^\*\*(.+?)\*\* — ")
 _TITLE_END = re.compile(r"\(|:(?!\d)|(?<!\d):")  # a ":" between 2 digits is a clock time
+
+
+def replaced_by(row):
+    """The D-id that replaced an obsolete row, else None."""
+    m = _OBSOLETE.match(row.get("status", ""))
+    return m.group(2) if m else None
+
+
+def replaces(row):
+    """The D-id that a row replaces (the end of its item: "(replaces D<nn>)"), else None."""
+    m = _REPLACES.search(row.get("item", ""))
+    return m.group(1) if m else None
+
+
+def obsolete_refusal(row):
+    """None when the row is not obsolete, else the reason (names the successor)."""
+    new = replaced_by(row)
+    return f"{row['id']} is obsolete: use {new}" if new else None
 
 
 class QueueError(RuntimeError):
@@ -177,8 +197,9 @@ class Queue:
             raise QueueError("the queue file has no '## Closed' table")
         old = []
         for r in self.rows():
-            m = _DONE.match(r.get("status", ""))
-            if m and (now - parse_time(m.group(2))).days > days:
+            m = _DONE.match(r.get("status", "")) or _OBSOLETE.match(r.get("status", ""))
+            when = m and parse_time(m.group(2) if m.re is _DONE else m.group(1))
+            if when and (now - when).days > days:
                 old.append(r)
         if not old:
             return []
@@ -239,6 +260,8 @@ def next_id(text):
 
 def default_refusal(row, now, hours=DEFAULT_AFTER_HOURS):
     """None when the default may be taken now, else the reason."""
+    if obsolete_refusal(row):
+        return obsolete_refusal(row)
     if row.get("status") != "open":
         return f"{row['id']} is not open ({row.get('status')})"
     d = row.get("default", "").strip()
