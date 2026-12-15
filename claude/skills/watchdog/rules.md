@@ -64,6 +64,9 @@ The watchdog never calls it. To ask the owner, in one step:
 - No answer after 2 h (the wake-up): `dqueue default D<nn>` writes `default taken <YYYY-MM-DD HH:MM UTC>: <decision>`
   into the row (then `af inbox answer` for the item); it refuses a row that is not open, younger than 2 h, or whose default
   starts with "none". Act; tell the owner in one line. `dqueue close` moves the rows done more than 7 days ago to "Closed". The owner can reverse it later; the row stays 7 days in the table.
+- A decision changes (a new fact, an unclear requirement): never edit the row. `dqueue add … --replaces D<nn>` ends the old
+  row (`obsolete <YYYY-MM-DD>: replaced by D<new>`) and opens the new one. Answer the old Inbox item with
+  `obsolete: replaced by D<new>` (`af inbox answer`) and open a new Inbox item for the new row.
 - **There is never a default** for: a deletion (rule 12), a plan or a spec, a rule text, a commit or a push, a write to a shared
   or external system. The row stays open for the owner. A plan or spec starts only on the owner's explicit approval.
 
