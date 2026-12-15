@@ -27,7 +27,7 @@ GH_READ = {"pr": {"view", "list", "diff", "checks", "status"}, "issue": {"view",
            "run": {"view", "list"}, "repo": {"view"}, "api": None}
 GH_API_WRITE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # also the attached forms: -XPOST
 # routing: the commands a watchdog uses to send the work on
-WATCHDOG_PY = frozenset("status restore start handoff ready retire whatsup help".split())
+WATCHDOG_PY = frozenset("status restore start handoff ready retire whatsup help note board".split())
 REX = frozenset("whoami hosts ls list session window capture wait events actions focus".split())
 AF = frozenset("help inbox versions health doctor projects".split())
 SSH_FLAGS = frozenset("-T -q -n -4 -6 -v".split())  # any other ssh option can run a local command or open a tunnel
@@ -168,7 +168,14 @@ def check(command, may_write, cwd_changed=False, remote=False):
         segs = _parse(command)
     except Unsure as e:
         return f"{e}: not checked"
+    known, leading = {}, True  # NAME=path of a routing tool at the start: W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W
     for words, redirs in segs:
+        if words and all(ASSIGN.match(w) for w in words):
+            if leading:
+                known.update(kv for kv in (w.split("=", 1) for w in words) if _tool_name(kv[1]))
+        else:
+            leading = False
+        words = [known.get(w.strip("${}"), w) if re.fullmatch(r"\$\w+|\$\{\w+\}", w) else w for w in words]
         why = _segment(words, redirs, may_write, cwd_changed, remote)
         if why:
             return why
@@ -221,11 +228,33 @@ def _segment(words, redirs, may_write, cwd_changed, remote=False):
     return f"`{text}`: {why}" if why else None
 
 
+def _tool_name(word):
+    """watchdog.py, dqueue or af when word is a path of the agentfiles layout (.../skills/watchdog/scripts/watchdog.py,
+    .../tools/dqueue/bin/dqueue, ~/.local/bin/dqueue, ~/.claude/inbox/af, .../bin/af) that starts at /, ~, $HOME or $PWD; else None."""
+    w = HOME_FORMS.sub("/x", word)
+    m = TOOL_TAIL.search(w)
+    if "$" in w or not m or not w.startswith(("/", "~")):
+        return None
+    return m.group(3) or m.group(4) or m.group(5)
+
+
+def _python(args, may_write):
+    """python3 [-I] <path>/watchdog.py <routing subcommand>: the form SKILL.md documents."""
+    i = 0
+    while i < len(args) and args[i] in ("-I", "-u", "-B", "-E", "-s", "-S", "-O", "-OO"):
+        i += 1
+    if i >= len(args) or "/" not in args[i] or _command_name(args[i]) != "watchdog.py":
+        return "python runs only a watchdog.py path"
+    return HANDLERS["watchdog.py"](args[i + 1:], may_write)
+
+
 def _command_name(word):
     """The program name of a command word, or None when the word is not a known place: a path must lead to a system folder
     or to ~/.claude/skills or ~/.local/bin."""
     if re.match(r"^(\$HOME|\$\{HOME\})", word):
         word = "~" + re.sub(r"^(\$HOME|\$\{HOME\})", "", word)
+    if "/" in word and (tool := _tool_name(word)):
+        return tool
     if "$" in word or not word:
         return None
     if "/" not in word:
@@ -280,6 +309,10 @@ def _git(args, _):
         return "this git argument writes a file or runs a program"
     if sub in GIT_READ:
         return None
+    if sub == "fetch":  # it updates the remote refs only, never a working file
+        ok = all(a in ("--all", "-q", "--quiet", "-v", "--verbose", "--tags") or re.fullmatch(r"[\w][\w.-]*", a)
+                 for a in rest)  # remote and branch names only: no refspec (a:b), no URL, no path
+        return None if ok else "git fetch: only a remote name, a branch name and -q -v --all --tags"
     allowed = GIT_LIST_ONLY.get(sub)
     if allowed is None:
         return f"git {sub} changes state"
@@ -289,7 +322,13 @@ def _git(args, _):
         return None if rest in ([], ["-v"], ["--verbose"]) or rest[:1] == ["show"] else "git remote changes state"
     if sub == "config":
         return None if len(rest) == 2 and rest[0] in allowed and not rest[1].startswith("-") else "git config changes state"
-    return None if all(a in allowed for a in rest) else f"git {sub} changes state"  # branch, tag: list only
+    if sub == "branch":  # a list flag makes the other words patterns; a word alone creates a branch
+        write = [a for a in rest if re.match(r"^(-[dDmMcCuf]|--(delete|move|copy|set-upstream|unset-upstream|force|edit))", a)]
+        listing = any(a in ("-l", "--list", "-a", "-r", "--all", "--remotes", "--contains", "--merged", "--no-merged",
+                            "--show-current") for a in rest)
+        words = [a for a in rest if not a.startswith("-")]
+        return None if not write and (listing or not words) else "git branch changes state"
+    return None if all(a in allowed for a in rest) else f"git {sub} changes state"  # tag: list only
 
 
 def _uniq(args, _):  # a second file argument is the output file
@@ -309,7 +348,9 @@ def _gh(args, _):
     return None if len(args) > 1 and args[1] in GH_READ[args[0]] else f"gh {args[0]}: only read commands"
 
 
-ROUTING = frozenset("dqueue watchdog.py rex af ssh".split())
+ROUTING = frozenset("dqueue watchdog.py rex af ssh python python3".split())
+TOOL_TAIL = re.compile(r"(^|/)(skills/watchdog/scripts/(watchdog\.py)|(?:tools/dqueue/bin|\.local/bin)/(dqueue)|(?:\.claude/inbox|bin)/(af))$")
+HOME_FORMS = re.compile(r"^(\$\{?(?:HOME|PWD)\}?)(?=/)")  # the only variables a path may start with
 
 
 def _rex(args, _):
@@ -356,9 +397,10 @@ def _shell(args, may_write):
 
 
 HANDLERS = {
-    "git": _git, "gh": _gh, "ssh": _ssh,
+    "python3": _python, "python": _python, "git": _git, "gh": _gh, "ssh": _ssh,
     "bash": _shell, "sh": _shell, "zsh": _shell,
     "dqueue": lambda a, w: None,
+    "pipelinev2": _first_arg_in(frozenset(("status", "help")), "pipelinev2"),
     "watchdog.py": _first_arg_in(WATCHDOG_PY, "watchdog.py", deny=("--install",)),
     "rex": _rex,
     "af": _first_arg_in(AF, "af", deny=("--record", "--fix", "--apply")),
