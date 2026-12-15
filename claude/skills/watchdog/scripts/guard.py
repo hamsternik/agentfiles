@@ -97,15 +97,31 @@ def _is_guard(hook):
     return isinstance(c, str) and "watchdog.py" in c and c.rstrip().endswith(" guard")
 
 
+def _is_old_stop(hook):
+    """The Stop command of an older version: watchdog.py with the argument stop-hook (renamed to `dqueue record`)."""
+    c = hook.get("command") if isinstance(hook, dict) else None
+    return isinstance(c, str) and "watchdog.py" in c and c.rstrip().endswith(" stop-hook")
+
+
 def _add_stop(data):
-    """Add the Stop hook once. True when the settings changed. A Stop value of another shape raises ValueError."""
+    """Put the Stop hook in once and drop an older Stop command of ours. Returns (changed, replaced): the settings
+    changed; an older command was dropped. A Stop value of another shape raises ValueError."""
     stop = data["hooks"].setdefault("Stop", [])
     if not isinstance(stop, list):
         raise ValueError("no JSON object with a hooks.Stop list")
-    if any(h.get("command") == STOP_COMMAND for g in stop for h in g.get("hooks", [])):
-        return False
-    stop.append({"matcher": "*", "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 10}]})
-    return True
+    changed = replaced = False
+    for g in list(stop):
+        hooks = g.get("hooks", [])
+        kept = [h for h in hooks if not _is_old_stop(h)]
+        if len(kept) != len(hooks):
+            changed = replaced = True
+            g["hooks"] = kept
+            if not kept:  # a group that held only the old command goes; an empty group of the user stays
+                stop.remove(g)
+    if not any(h.get("command") == STOP_COMMAND for g in stop for h in g.get("hooks", [])):
+        stop.append({"matcher": "*", "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 10}]})
+        changed = True
+    return changed, replaced
 
 
 def install(settings, today=None):
@@ -122,7 +138,7 @@ def install(settings, today=None):
     mine = [g for g in groups if any(_is_guard(h) for h in g.get("hooks", []))]
     has_guard = any(g.get("matcher") == MATCHER and any(h.get("command") == HOOK_COMMAND for h in g["hooks"])
                     for g in mine)
-    stop_added = _add_stop(data)
+    stop_added, stop_replaced = _add_stop(data)
     if has_guard and not stop_added:
         return "present"
     if text:
@@ -138,4 +154,4 @@ def install(settings, today=None):
     tmp = settings.with_name(f".{settings.name}.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(settings)
-    return "updated" if mine else "added"
+    return "updated" if mine or stop_replaced else "added"
