@@ -31,6 +31,7 @@ _HERE = Path(__file__).resolve().parent  # the real folder in the clone (the ski
 sys.path.insert(0, str(_HERE))
 sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "scripts"))  # context.py stays there
 import context  # noqa: E402
+import archive  # noqa: E402
 import board  # noqa: E402
 import guard  # noqa: E402
 import stophook  # noqa: E402
@@ -683,6 +684,43 @@ def cmd_retire(a):
     return 0
 
 
+def cmd_archive(a):
+    """The plan to archive a finished WORK session: /exit, then the clean merged worktree and branch of it go."""
+    target = {d.get("sessionId"): d for d in live_entries()}.get(a.session)
+    if target is None:
+        return _err(f"session {a.session} is not running", 2)
+    name = target.get("name") or ""
+    if is_watchdog(base_title(name)):
+        return _err(f"session {a.session} ({name!r}) is a watchdog: a watchdog is retired, never archived", 2)
+    state = archive.git_state(target.get("cwd"))
+    why = archive.refusals(state)
+    if state and state["linked"]:  # another live session in the same worktree would lose its folder
+        for d in live_entries():
+            cwd = Path(d.get("cwd") or "").resolve()
+            if d.get("sessionId") != a.session and (cwd == Path(state["top"]) or Path(state["top"]) in cwd.parents):
+                why.append(f"session {d.get('sessionId')} ({d.get('name')!r}) also runs in {state['top']}")
+    if why:
+        return _err(f"session {a.session} ({name!r}) is not archived: " + "; ".join(why) + " (ask the owner)", 2)
+    gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
+    data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": name, "type": ["/exit"],
+            "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")}, "_plan": gone}
+    steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone)])
+    data_out = {k: v for k, v in data.items() if k != "_plan"}
+    _out(a, data_out, f"archive {name} (pid {target['pid']}): {steps_text}")
+    a.decision = data
+    return 0
+
+
+def _archive_after(a, plan):
+    """After a good /exit: remove the worktree and the branch, note the session done on the board."""
+    code = archive.apply(plan, sys.stderr)
+    try:
+        board.update(_git_project(a), a.session, _now(), state="done")
+    except (project.ProjectError, board.BoardError) as e:
+        print(f"watchdog.py: the board was not updated: {e}", file=sys.stderr)
+    return code
+
+
 def _git_project(a):
     """The git root of --project-dir; else of the cwd; else of $CLAUDE_PROJECT_DIR (init, public, whatsup,
     start). The cwd comes before $CLAUDE_PROJECT_DIR: a session may run the CLI for another repo."""
@@ -894,6 +932,12 @@ def _launch(a):
             return steps.start(launcher, plan, plan["name"], wait_name, wait)
         if a.frontend == "rex" and a.yes:  # a dry run changes nothing
             launcher.restore_label(a.project_dir)
+        if a.cmd == "archive":
+            code = steps.retire(launcher, d, a.yes, verified=lambda: True, alive=_alive, descends=descends,
+                                status=lambda: live_by_session().get(a.session, {}).get("status"),
+                                verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
+                                exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30))
+            return _archive_after(a, d["_plan"]) if code == 0 and a.yes else code
         return steps.retire(launcher, d, a.yes, verified=lambda: is_retired(a.session), alive=_alive, descends=descends,
                             status=lambda: live_by_session().get(a.session, {}).get("status"),
                             verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
@@ -952,6 +996,9 @@ def main(argv=None):
     p.add_argument("--caller")
     p.add_argument("--verify", action="store_true")
     _frontend(p, retire=True)
+    p = add("archive")
+    p.add_argument("--session", required=True)
+    _frontend(p, retire=True)
     p = add("init")
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
     add("public")
@@ -994,7 +1041,7 @@ def main(argv=None):
         return _err("--frontend desktop cannot resume a session: restore with --frontend terminal or rex", 64)
     execs = frontend == "terminal" and a.cmd in STARTS and not (a.json or a.dry_run)
     code = {"status": cmd_status, "restore": cmd_restore, "start": cmd_start, "handoff": cmd_handoff,
-            "ready": cmd_ready, "retire": cmd_retire}[a.cmd](a)
+            "ready": cmd_ready, "retire": cmd_retire, "archive": cmd_archive}[a.cmd](a)
     if code != 0 or getattr(a, "verify", False) or a.cmd in ("status", "ready") or getattr(a, "dry_run", False):
         return code  # a refusal keeps its own exit code; --dry-run never acts, on any front-end
     if execs and os.environ.get("CLAUDECODE"):  # a refusal only: CLAUDECODE never chooses the front-end
