@@ -171,7 +171,7 @@ class Edges(Base):
         self.assertIn("--replaces", r.stderr)
         self.assert_unchanged(before)
 
-    def test_51_with_replaces_the_real_note_is_the_last_one(self):
+    def test_53_with_replaces_the_real_note_is_the_last_one(self):
         self.q.write_text(queue(OLD, row("D11", "2026-11-20", "**other** — y")))
         r = self.dq("add", "--title", "redo", "--item", "x (replaces D11)", "--default", "A", "--replaces", "D10")
         self.assertEqual(r.returncode, 0, r.stderr)
