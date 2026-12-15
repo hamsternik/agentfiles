@@ -218,6 +218,38 @@ class TestInstallStop(StopBase):
         self.assertEqual(data["hooks"]["Stop"][0], other)
         self.assertEqual(len(self.stops()), 1)
 
+    OLD = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" stop-hook'
+
+    def commands(self):
+        data = json.loads(self.settings.read_text())
+        return [h["command"] for g in data["hooks"]["Stop"] for h in g["hooks"]]
+
+    def old_entry(self):
+        return {"matcher": "*", "hooks": [{"type": "command", "command": self.OLD, "timeout": 10}]}
+
+    def test_the_old_stop_hook_command_is_replaced(self):  # a settings file installed before the rename
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [self.old_entry()]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual(self.commands(), [STOP_COMMAND])
+        self.assertEqual(self.install().stdout.strip(), "present")
+
+    def test_the_old_and_the_new_command_leave_one_entry(self):  # the state after the first install on a rename
+        new = {"matcher": "*", "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 10}]}
+        other = {"hooks": [{"type": "command", "command": "other"}]}
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [other, self.old_entry(), new]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual(self.commands(), ["other", STOP_COMMAND])
+        self.assertEqual(len(list(self.settings.parent.glob("settings.local.json.bak-*"))), 1)
+
+    def test_an_old_entry_beside_other_hooks_keeps_them(self):
+        entry = {"matcher": "*", "hooks": [{"type": "command", "command": "other"},
+                                           {"type": "command", "command": self.OLD}]}
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [entry]}}))
+        self.install()
+        self.assertEqual(self.commands(), ["other", STOP_COMMAND])
+
     def test_the_stop_command_runs_through_the_launcher(self):
         self.assertIn('"$f" dqueue record', STOP_COMMAND)
         self.assertNotIn("python3", STOP_COMMAND)

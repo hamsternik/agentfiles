@@ -83,7 +83,7 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            NotebookEdit pass only on the project memory, the project part, *handoff* files and
            *-prompt-*.md; exit 2 = refused. A sub-agent and every other session pass, also after an error.
            --install: add the hook to the settings file F once (backup first); an older guard command is replaced;
-           it adds the Stop hook of dqueue record too
+           it adds the Stop hook of dqueue record too and replaces the older command stop-hook
   dqueue record  the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
            question and made no `dqueue add|decide|default` call and no SendMessage is blocked once (rule 3);
            a second stop of the turn (stop_hook_active) and every error pass
