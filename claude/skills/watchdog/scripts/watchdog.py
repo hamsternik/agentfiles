@@ -107,7 +107,7 @@ Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the projec
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
   10 the background-work menu and the successor may be its child (nothing chosen), 11 the session is busy or its
-  input box is not empty, 12 the pane does not run the session, 64 usage; a failed rex call: its code.
+  input box is not empty, 12 the pane does not run the session, 13 `claude stop` failed, 64 usage; a failed rex call: its code.
 Env: WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
 """
 

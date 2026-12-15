@@ -76,6 +76,8 @@ elif cmd == "enter":                                # enter <block>
     pid = int([l.split()[1] for l in open(os.path.join(st, "pids")) if l.split()[0] == b][0])
     if text.startswith("/rename "):
         d = json.load(open(entry_of_pid(pid))); d["name"] = text[len("/rename "):]
+        if os.environ.get("FAKE_SWITCH_AFTER_RENAME"):  # the pane runs another conversation after the rename
+            d["sessionId"] = os.environ["FAKE_SWITCH_AFTER_RENAME"]
         json.dump(d, open(entry_of_pid(pid), "w"))
     elif text == "/exit":
         os.kill(pid, signal.SIGTERM)
@@ -566,6 +568,7 @@ st="$FAKE_REX_DIR"
 printf '%s\n' "$*" >> "$st/claude-log"
 printf 'claude %s\n' "$*" >> "$st/log"   # in the Rex log too: the order of window rename and stop
 if [ "$1" = stop ]; then
+  [ -n "${FAKE_STOP_FAILS:-}" ] && { echo "No session matching $2" >&2; exit 1; }
   for f in "$HANDOFF_SESSIONS_DIR"/*.json; do
     if [ "$(/usr/bin/jq -r '.jobId // empty' "$f")" = "$2" ]; then kill "$(/usr/bin/jq -r .pid "$f")"; echo "Stopped $2"; exit 0; fi
   done
@@ -694,6 +697,28 @@ check "48b other session: an error exit"        [ "$rc" != 0 ]
 check "48b other session: nothing typed"        not_logged "^(send|send-key|window rename) "
 check "48b other session: the pane pid runs"    kill -0 "$old_pid"
 unset FAKE_PANE_SWITCH
+teardown
+# 48c. the pane's pid runs another session id after the /rename: the check before /exit stops it
+setup; pair ready; fake_claude
+export FAKE_SWITCH_AFTER_RENAME="eeeeeeee-1111-2222-3333-444444444444"
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "48c switch after rename: exit 12"        [ "$rc" = 12 ]
+check "48c switch after rename: /rename sent"   logged "send -s session:s1 -b block:B1 /rename deprecated $T #aaaaaaaa"
+check "48c switch after rename: no /exit"       not_logged "^send -s session:s1 -b block:B1 /exit"
+check "48c switch after rename: no window rename" not_logged "^window rename "
+check "48c switch after rename: the pane pid runs" kill -0 "$old_pid"
+unset FAKE_SWITCH_AFTER_RENAME
+teardown
+
+# 49. claude stop fails: the window gets its label back, exit 13, the bg session still runs
+setup; bg_old
+export FAKE_STOP_FAILS=1
+run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
+check "49 stop fails: exit 13"                  [ "$rc" = 13 ]
+check "49 stop fails: says why"                 grep -qF "claude stop aaaaaaaa" <<< "$out"
+check "49 stop fails: the label back"           order "window rename -s session:s1 window:W1 archived-watchdog-master-aaaaaaaa" "claude stop aaaaaaaa" "window rename -s session:s1 window:W1 watchdog-master-aaaaaaaa"
+check "49 stop fails: the old pid runs"         kill -0 "$old_pid"
+unset FAKE_STOP_FAILS
 teardown
 
 # 31. help → every command that a front-end runs

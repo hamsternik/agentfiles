@@ -2,7 +2,8 @@
 
 Exit codes (those of rex-watchdog.sh): 0 ok, 5 no session got the name in time, 7 rename not seen, 8 the old process
 did not exit, 9 no pane has the pid, 10 the old session shows the background-work menu and retire may not answer it,
-11 the old session is busy or its input box does not hold what retire expects, 12 the pane does not run the session.
+11 the old session is busy or its input box does not hold what retire expects, 12 the pane does not run the session,
+13 `claude stop` of a background session failed (its windows get their labels back).
 """
 import sys
 import time
@@ -118,7 +119,13 @@ def _retire_background(launcher, plan, yes, alive, sleep, exit_wait, out, err, s
         launcher.rename_window(pane, f"archived-{pane.label}")
     for pane in other:
         print(f"window {pane.label!r} ({pane.window}) not renamed: another session runs in it", file=out)
-    stop(job)
+    code = stop(job)
+    if code:
+        for pane in own:  # nothing changed: the next retire finds the window by its label again
+            launcher.rename_window(pane, pane.label)
+        print(f"watchdog.py: `claude stop {job}` failed (exit {code}): the background session still runs; "
+              f"window labels set back", file=err)
+        return 13
     waited = 0
     while alive(pid):
         waited += 1
