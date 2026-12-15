@@ -52,6 +52,7 @@ The watchdog never calls it. To ask the owner, in one step:
    --default "<recommended decision>"`. `dqueue add` reads the file again, takes the next id and writes the `open` row. With no
    Inbox on this machine the row is enough. Never rename or reuse an id; never edit the queue file by hand. A question that must
    never get a default (rule 4) gets `--default "none: <why>"`.
+   A Stop hook (`watchdog.py stop-hook`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer).
 3. The Inbox item reaches the page when the skill `triage-inbox` flushes the outbox.
 4. Set one wake-up for 2 h later: `ScheduleWakeup` (`delaySeconds=7200`) when the tool is in your list, else a one-shot
    `CronCreate`. Its prompt is `dqueue default D<nn>`.

@@ -26,6 +26,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup` | one screen: the watchdog sessions, git, the Inbox outbox (the open decisions: `dqueue list`) |
 | `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
+| `python3 $W stop-hook` | the Stop hook of rule 3 (`guard --install` adds it with the guard): in a session with a watchdog title, a turn that ends with a decision question ("Do you want…?", "Should I…?", "Which…?") and made no `dqueue add\|decide\|default` call and no SendMessage (the hand-off to the queue writer) is blocked once, with the reason to record the row; a question with a D-id, the rule 15 closing question and a second stop of the turn pass |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
