@@ -10,7 +10,7 @@ sys.path.insert(0, __file__.rsplit("/tests/", 1)[0] + "/tests")
 from test_pipelinev2 import TOOL, Repo, git  # noqa: E402
 
 GH = """#!/bin/sh
-echo "$@" >> "$GH_LOG"
+echo "$@" | tr '\n' ' ' >> "$GH_LOG"; echo >> "$GH_LOG"
 [ -n "$GH_FAIL" ] && { echo "gh: boom" >&2; exit 1; }
 echo "https://example.invalid/o/r/pull/7"
 """

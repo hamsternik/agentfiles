@@ -6,7 +6,11 @@
     pipelinev2 suite  <slug> -- <cmd...>                     # a suite that must pass on the branch (repeatable)
     pipelinev2 verify <slug> --verifier <who> --scenario <text>   # run by an independent verifier, writes the verdict
     pipelinev2 merge  <slug> [--message M]                  # only with a pass verdict for the current branch and main
+    pipelinev2 pr     <slug> [--message M]                  # same checks, then push the branch + gh pr create; main untouched
     pipelinev2 status [<slug>] [--json]
+
+`merge` is the finish of a project that does not say otherwise. A project with `pipelinev2_finish: pr` in its
+`.agent/project.yaml` (pull request for every change) finishes with `pr`: `merge` then does `pr`.
 
 `--file P`: a file of the branch (a new test) that the repro needs; verify copies it into the main checkout.
 Commands run in clean detached checkouts (never in the shared checkout); `{root}` in a command is that checkout.
@@ -187,11 +191,11 @@ def with_verdict(message, verdict):
     return "\n\n".join(paras + [verdict])
 
 
-def cmd_merge(repo, a):
-    s = repo.state(a.slug)
-    v = repo.load(a.slug, "verdict.json")
+def check_verdict(repo, s, slug):
+    """The refusals that merge and pr share: a pass verdict of an independent verifier for this branch and this main."""
+    v = repo.load(slug, "verdict.json")
     if not v:
-        raise Refused(f"no verdict for {a.slug}: an independent verifier runs verify first")
+        raise Refused(f"no verdict for {slug}: an independent verifier runs verify first")
     if v["result"] != "pass":
         raise Refused(f"the verdict is {v['result']}: {'; '.join(v['reasons'])}")
     if v["verifier"].strip() == s["builder"].strip():
@@ -200,6 +204,60 @@ def cmd_merge(repo, a):
         raise Refused(f"{s['branch']} moved after the verdict: verify again")
     if repo.sha("main") != v["main_sha"]:
         raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+    return v
+
+
+def finish_mode(repo):
+    """`pipelinev2_finish: pr|merge` in .agent/project.yaml (the file of the repo folder, else the one on main).
+    No file or no key: merge."""
+    p = repo.root / ".agent" / "project.yaml"
+    if p.exists():
+        text = p.read_text()
+    else:
+        q = git(repo.root, "show", "main:.agent/project.yaml", check=False)
+        text = q.stdout if q.returncode == 0 else ""
+    m = re.search(r"^pipelinev2_finish:\s*[\"']?([A-Za-z-]+)[\"']?\s*(#.*)?$", text, re.M)
+    mode = m.group(1).lower() if m else "merge"
+    if mode not in ("merge", "pr"):
+        raise Refused(f"pipelinev2_finish: '{mode}' in .agent/project.yaml: use merge or pr")
+    return mode
+
+
+def cmd_pr(repo, a):
+    s = repo.state(a.slug)
+    v = check_verdict(repo, s, a.slug)
+    up = git(repo.root, "rev-parse", "--abbrev-ref", "main@{upstream}", check=False)
+    remote = up.stdout.strip().split("/", 1)[0] if up.returncode == 0 and up.stdout.strip() else "origin"
+    p = git(repo.root, "push", "-q", "-u", remote, s["branch"], check=False)
+    if p.returncode:
+        print(f"pipelinev2: PUSH FAILED: {p.stderr.strip()}", file=sys.stderr)
+        return 1
+    verdict = (f"pipelinev2 verdict: pass by {v['verifier']} at {v['time']}; repro main exit {v['repro']['main_exit']},"
+               f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
+    body = f"{a.message or v['scenario']}\n\n{verdict}\n"
+    title = a.message.splitlines()[0] if a.message else f"{a.slug}: {v['scenario']}"[:120]
+    g = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", s["branch"], "--title", title,
+                        "--body", body], cwd=str(repo.root), capture_output=True, text=True)
+    if g.returncode:
+        print(f"pipelinev2: gh pr create failed (branch pushed, worktree kept): "
+              f"{g.stderr.strip() or g.stdout.strip()}", file=sys.stderr)
+        return 1
+    url = g.stdout.strip().splitlines()[-1] if g.stdout.strip() else ""
+    wt = Path(s["worktree"])
+    removed = "kept"
+    if wt.exists() and git(repo.root, "worktree", "remove", str(wt), check=False).returncode == 0:
+        removed = "removed"                          # the branch stays: the PR needs it
+    s.update({"pr": url, "pr_at": now()})
+    repo.save(a.slug, s)
+    print(f"pr {a.slug}: {url} · branch {s['branch']} pushed to {remote} · main untouched · worktree {removed}")
+    return 0
+
+
+def cmd_merge(repo, a):
+    s = repo.state(a.slug)
+    if finish_mode(repo) == "pr":
+        return cmd_pr(repo, a)
+    v = check_verdict(repo, s, a.slug)
     temp = None
     mc = repo.main_checkout
     if mc is None:                                   # no checkout on main: merge in a temporary one, then remove it
@@ -276,13 +334,14 @@ def main(argv=None):
     p = sub.add_parser("verify"); p.add_argument("slug"); p.add_argument("--verifier", required=True)
     p.add_argument("--scenario", required=True)
     p = sub.add_parser("merge"); p.add_argument("slug"); p.add_argument("--message")
+    p = sub.add_parser("pr"); p.add_argument("slug"); p.add_argument("--message")
     p = sub.add_parser("status"); p.add_argument("slug", nargs="?"); p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     a.cmd = cmd
     try:
         repo = Repo(Path.cwd())
         return {"start": cmd_start, "repro": cmd_repro, "suite": cmd_suite, "verify": cmd_verify,
-                "merge": cmd_merge, "status": cmd_status}[a.command](repo, a) or 0
+                "merge": cmd_merge, "pr": cmd_pr, "status": cmd_status}[a.command](repo, a) or 0
     except Refused as e:
         print(f"pipelinev2: refused: {e}", file=sys.stderr)
         return 2
