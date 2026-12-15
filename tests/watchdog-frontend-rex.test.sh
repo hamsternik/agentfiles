@@ -282,7 +282,7 @@ python3 "$st/sim.py" spawn "$NEW_ID" "$T #bbbbbbbb" "$PROJECT" > /dev/null
 transcript "$NEW_ID" "$T #bbbbbbbb" "2026-11-25T10:00:00Z"
 run handoff --title "$T" --session "$NEW_ID" --handoff-file h.md --frontend rex --project-dir "$PROJECT"
 check "26b handoff --session: exits 0"          [ "$rc" = 0 ]
-check "26b handoff --session: prompt names X"   logged "retire --session $NEW_ID"
+check "26b handoff --session: prompt names X"   logged "archive --session $NEW_ID"
 teardown
 
 # 27. retire without --yes → the plan only
@@ -725,7 +725,7 @@ teardown
 setup
 run help
 check "31 help: exits 0"                        [ "$rc" = 0 ]
-for c in start restore handoff retire help; do
+for c in start restore handoff archive help; do
   check "31 help: lists $c"                     grep -qE "^  $c +" <<< "$out"
 done
 teardown

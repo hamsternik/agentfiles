@@ -1,6 +1,6 @@
 ---
 name: handoff-session-context
-description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (at 50 % of the model's window the session tells the owner, finishes its active tasks, then hands off). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and retiring a watchdog is the skill `watchdog`.
+description: Measure this session's own context size and hand off the essentials of the session to a new session before the context gets too big (at 50 % of the model's window the session tells the owner, finishes its active tasks, then hands off). Writes the hand-off file, starts the successor with the same model and title, marks the hand-off done, tells the watchdog or the owner. Use when the Stop hook says "Run the skill handoff-session-context", when the owner or a watchdog asks for a hand-off, at each wake-up of a loop session (check the size), or when the owner asks "how big is the context?". Starting, restoring and archiving (alias: retire) a watchdog is the skill `watchdog`.
 ---
 
 # Hand off the session context
@@ -49,13 +49,13 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 4. **Mark it:** `python3 $C mark-done --session ${CLAUDE_SESSION_ID} --file <hand-off file>`.
 5. **Tell, in one line:** a working session tells its watchdog; a watchdog tells the owner in chat. The line: the
    hand-off file and the successor's name and window.
-6. **Stop.** Do no more work in this session. The successor retires it (next section); a session cannot rename itself.
+6. **Stop.** Do no more work in this session. The successor archives it (next section); a session cannot rename itself.
 
 ## First steps of a successor (its first prompt says so)
 
 1. `python3 $W ready --session ${CLAUDE_SESSION_ID}`, then read the hand-off file and set the wake-ups and crons again.
-2. Retire the old session with the command of your first prompt:
-   `python3 $W retire --session <old id> --caller ${CLAUDE_SESSION_ID} --frontend <F>` (dry run: check the plan),
+2. Archive the old session with the command of your first prompt (`retire` is its alias and still works):
+   `python3 $W archive --session <old id> --caller ${CLAUDE_SESSION_ID} --frontend <F>` (dry run: check the plan),
    then the same with `--yes`. With `--frontend rex` it types `/rename deprecated <old name>` and `/exit` into the old pane, checks the new name,
    waits for the old process to end, and renames its window `archived-<label>`. It refuses without your `ready`. Exit 11:
    the old session is busy or its input box is not empty; do not clear the box, tell the owner, and run it again later.
@@ -63,7 +63,7 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 ## Watchdog CLI
 
 `$W` is the CLI of the skill `watchdog` (`~/.claude/skills/watchdog/SKILL.md`: every command, the front-ends, restore,
-retire, start, the decision queue). This skill uses `$W handoff`, `$W ready` and `$W retire`; the skill `watchdog` also has
+archive (alias: retire), start, the decision queue). This skill uses `$W handoff`, `$W ready` and `$W archive`; the skill `watchdog` also has
 `$W status`, `$W restore`, `$W start` and `python3 $W help`.
 
 ## Not in this skill

@@ -13,7 +13,7 @@ from pathlib import Path
 import context
 
 # the last paragraph starts with one of these forms and ends with "?"
-FORM = re.compile(r"(do you (want|approve|accept|agree|confirm|prefer)|should i|shall i|would you like|may i|can i|which)\b",
+FORM = re.compile(r"(do you (want|approve|accept|agree|confirm|prefer)|should (i|we|the|this|that|it)|shall i|would you like|may i|can i|which)\b",
                   re.IGNORECASE)
 DQUEUE_CALL = re.compile(r"(^|[\s/;&|(])dqueue\s+(add|decide|default)\b")
 NOTE_CALL = re.compile(r"watchdog\.py\s+note\b[^\n;&|]*--state[ =]needs-you\b")

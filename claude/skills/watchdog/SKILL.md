@@ -1,6 +1,6 @@
 ---
 name: watchdog
-description: The ONE pinned watchdog session of a project ("watchdog (<project>:<master|slave>) #<id>"; the old form "<project> (watchdog[-<machine>]) #<id>" stays until the next hand-off) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and retire a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the owner's decisions through the decision queue (skill `dqueue`, with the Inbox item and the 2 h wake-up). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `dqueue default D<nn>`.
+description: The ONE pinned watchdog session of a project ("watchdog (<project>:<master|slave>) #<id>"; the old form "<project> (watchdog[-<machine>]) #<id>" stays until the next hand-off) on the master or the slave Mac, and its tools in one CLI, watchdog.py. Start, replace, hand off, restore and archive (alias: retire) a watchdog (front-ends terminal, Rex, Claude Desktop), "what's up" (sessions, open decisions, git, Inbox), and the owner's decisions through the decision queue (skill `dqueue`, with the Inbox item and the 2 h wake-up). Carries the full watchdog rule set (rules.md). Use when the owner says "start a watchdog for this project", "make the <project> watchdog", "replace / hand off / restore the watchdog", "what's up", "add a decision", "take the default of D<nn>", or when a watchdog wake-up says `dqueue default D<nn>`.
 ---
 
 # Watchdog
@@ -22,13 +22,13 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W status [--title T]` | the sessions of a title (or of every watchdog title): id, pid, name, context %, last activity |
 | `python3 $W handoff --title T --handoff-file F --session ID [FRONT-END]` | the successor of a live session, same model (skill `handoff-session-context`). The old session is found by `--session`, whatever its title is. A watchdog passes `--title "watchdog (<project>:<master\|slave>)"` (an old watchdog title becomes this form); no `/rename` first |
 | `python3 $W ready --session ID` | a successor marks itself ready |
-| `python3 $W retire --session OLD --caller NEW [FRONT-END] [--yes]` | retire the old session after its successor is ready: any title for the successor that `handoff` recorded; with no record, a watchdog title and a successor with the same title or its new form |
+| `python3 $W archive --session ID [--caller NEW] [--yes] [FRONT-END]` | ONE command to archive a finished session; `retire` is the same command (an alias). A WORK session: refused when it is busy, its input box holds text, its worktree is dirty or holds ignored files, its branch is not merged into `origin/main`, or another live session shares the worktree (no `--force`; ask the owner). With `--yes`: types `/exit`, waits for the pid, renames the window `archived-<label>`, removes the clean merged worktree (`git worktree remove`) and its merged branch, notes the session `done`. A WATCHDOG session (or one with a recorded successor): the hand-off, `--caller NEW` and a ready successor are needed; it types `/rename deprecated …` first. Without `--yes`: the dry run lists all of it |
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup [--ssh H] [--queue-ssh H]` | one screen: the watchdog sessions, git, the Inbox outbox, the board |
 | `python3 $W board [--ssh H] [--queue-ssh H] [--json]` | ONE table of the work sessions: machine, state (working / needs you / done / blocked), open D-ids (dqueue rows with `--owner <session id>`), last result. `--ssh`: the board file of the other machine (read-only); `--queue-ssh`: the queue copy there |
 | `python3 $W note --session ID --state S [--title T] [--result LINE] [--question Q]` | set the state of a work session on the board (`start` registers it as "working"); `needs-you` + `--question` is the signal when the queue is on the other machine |
 | `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`) and runs only read-only and routing Bash commands (`scripts/bashguard.py`: `git status`, `dqueue`, `rex session`, `watchdog.py start`, `ssh host '<read>'`; a `git pull`, `rm`, `ln` or a provisioning step is refused, and so is a compound command with one such part); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
-| `python3 $W stop-hook` | the Stop hook of rule 3 (`guard --install` adds it with the guard): in a session with a watchdog title, a turn that ends with a decision question ("Do you want…?", "Should I…?", "Which…?") and made no `dqueue add\|decide\|default` call and no SendMessage (the hand-off to the queue writer) is blocked once, with the reason to record the row; a question with a D-id, the rule 15 closing question and a second stop of the turn pass. A work session on the board is checked too: its turn needs `dqueue add` or `note --state needs-you` |
+| `python3 $W dqueue record` | the Stop hook of rule 3 (`guard --install` adds it with the guard): in a session with a watchdog title, a turn that ends with a decision question ("Do you want…?", "Should I…?", "Which…?") and made no `dqueue add\|decide\|default` call and no SendMessage (the hand-off to the queue writer) is blocked once, with the reason to record the row; a question with a D-id, the rule 15 closing question and a second stop of the turn pass. A work session on the board is checked too: its turn needs `dqueue add` or `note --state needs-you` |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
@@ -56,7 +56,7 @@ Run in a session whose folder is the project, on the machine where the watchdog 
    check with `get_session` that `detached` is true. With neither: `--dry-run` prints the line; the owner runs it in a terminal
    in the project folder (`claude` starts there), on the right machine.
 5. **Tell the owner** one line: the new session, its machine and model, and that its first steps (project part, "Steps") run
-   there: its id, memory and docs, "report here only" to the live sessions, and the retire of the old watchdog.
+   there: its id, memory and docs, "report here only" to the live sessions, and the archive of the old watchdog.
 
 ## B. Hand-off
 
@@ -64,19 +64,19 @@ At 50 % of the context window (the Stop hook of `handoff-session-context` asks; 
 lacks: write the state into the project part (sessions table with the time in UTC, open items, open D-rows, facts only this
 session knows) and raise its version line. Then run the
 hand-off of the skill `handoff-session-context` (`$W handoff …`, same machine, same model unless the owner says another; `--title`
-is `watchdog (<project>:<master|slave>)`, even when this session has another name). The successor retires this session (`$W retire`).
+is `watchdog (<project>:<master|slave>)`, even when this session has another name). The successor archives this session (`$W archive`).
 
-## C. Restore and retire
+## C. Restore and archive
 
 - After an exit, an upgrade or a crash ("restore the watchdog"): `python3 $W restore --title "<title>" --frontend rex` (or the
   terminal default from a plain terminal; the Desktop cannot resume). It refuses while the old session runs or was active in the
   last 2 minutes; at level `handoff` or `over` it warns: hand off from a new session instead.
-- `python3 $W retire --session <old> --caller <new> --frontend rex` is a dry run; add `--yes` to act. Terminal and Desktop
-  print the 2 lines to type into the old session. In Rex, retire types only when the old session is idle and its input box is empty;
+- `python3 $W archive --session <old> --caller <new> --frontend rex` is a dry run; add `--yes` to act. Terminal and Desktop
+  print the 2 lines to type into the old session. In Rex, archive types only when the old session is idle and its input box is empty;
   else it stops with exit 11 and leaves the box as it is (it can hold the owner's unsent words). Run it again when the pane is free,
-  also after a partial retire (a `deprecated …` name: only `/exit` is typed). It types nothing into a pane that does not run
+  also after a partial archive (a `deprecated …` name: only `/exit` is typed). It types nothing into a pane that does not run
   the old session id (a sessions file with a `parkedJobId`, or another session in the pane): exit 12.
-- A background old session (`claude --bg`): claude cannot rename it. With `--yes` (Rex or Desktop) retire renames its own Rex
+- A background old session (`claude --bg`): claude cannot rename it. With `--yes` (Rex or Desktop) archive renames its own Rex
   window `archived-<label>` (when one has its label and runs no other session), then runs `claude stop <short id>`.
 
 ## D. Decision queue
