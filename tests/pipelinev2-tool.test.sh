@@ -26,9 +26,9 @@ skill="$skill_dir/SKILL.md"
 help="$("$tool/bin/pipelinev2" --help 2>&1)"
 skill_matches_cli() {
   local w missing=""
-  for w in $(grep -oE '`pipelinev2 [a-z][a-z-]*' "$skill" | sed 's/^`pipelinev2 //' | sort -u); do
-    grep -qE -- "[{,]$w[,}]" <<<"$help" || missing="$missing $w"
-  done
+  while IFS= read -r w; do
+    grep -qE -- "[{,]${w}[,}]" <<<"$help" || missing="$missing $w"
+  done < <(grep -oE '`pipelinev2 [a-z][a-z-]*' "$skill" | sed 's/^`pipelinev2 //' | sort -u)
   [ -z "$missing" ] || { echo "     not in the CLI help:$missing"; return 1; }
 }
 check "the skill exists"                        [ -f "$skill" ]
