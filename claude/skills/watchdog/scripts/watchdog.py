@@ -552,7 +552,8 @@ def cmd_start(a):
         try:
             board.update(a.project_dir, session, _now(), title=a.title, state="working")
         except (board.BoardError, OSError) as e:
-            print(f"watchdog.py: the session is not on the board: {e}", file=sys.stderr)
+            return _err(f"not started: the session cannot go on the board ({e}); fix or move the board file and start "
+                        f"again", 1)
     _out(a, plan, " ".join(shlex.quote(x) for x in plan["argv"]))
     return 0
 
