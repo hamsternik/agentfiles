@@ -25,7 +25,7 @@ from guard import HOOK_COMMAND  # noqa: E402
 
 SID = "0a1b2c3d-1111-2222-3333-444455556666"
 WATCHDOG = "myproj (watchdog) #0a1b2c3d"
-MATCHER = "Edit|Write|NotebookEdit"
+MATCHER = "Edit|Write|NotebookEdit|Bash"
 
 
 class Base(unittest.TestCase):
@@ -274,6 +274,91 @@ class TestFailOpen(Watchdog):
                 self.assertPass(self.guard(self.payload(self.proj / "src/main.py", tool)), tool)
 
 
+# Bash: a watchdog runs read-only and routing commands only (rules.md, rule 1); a compound command passes only when
+# every part passes; when unsure, refuse.
+class TestBash(Watchdog):
+    def bash(self, command, **extra):
+        return {"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.proj),
+                "transcript_path": str(self.projects / context.project_slug(self.proj) / f"{SID}.jsonl"),
+                "tool_input": {"command": command}, **extra}
+
+    def table(self, rows, want):
+        for command in rows:
+            with self.subTest(command=command):
+                want(self.guard(self.bash(command)), command)
+
+    def test_read_only_and_routing_commands_pass(self):
+        self.table([
+            "git status", "git log --oneline -5", "git -C /x diff main...HEAD", "git branch --show-current",
+            "git worktree list", "git stash list", "git remote -v", "git config --get user.name",
+            "ls -la docs", "gls", "cat README.md", "ggrep -n guard claude/skills/watchdog/SKILL.md", "rg guard",
+            "head -5 a.md | gwc -l", "gfind . -name '*.py' | sort | uniq -c", "jq . x.json", "date; pwd",
+            "gsed -n 1,5p a.md", "echo hi 2>&1", "cat a.md > /dev/null", "cd /x && ls", "FOO=1 git status",
+            "gh pr view 3", "gh api repos/x/y/pulls", "dqueue add --title x", "dqueue list",
+            "watchdog.py start --title t --first-prompt p --frontend rex",
+            "~/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex", "watchdog.py whatsup",
+            "rex session rename agentfiles", "rex window list", "rex whoami --json",
+            "ssh slave 'git status'", "ssh -o BatchMode=yes slave 'ls ~/Developer; git log -1'",
+            "ssh slave 'ps aux | ggrep claude'", "af inbox answer I-1 ok",
+            "for f in a b; do cat $f; done", "bash -c 'git status; ls'", "git status && git log -1 | head -3",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_commands_that_change_state_are_refused(self):
+        self.table([
+            "git pull --ff-only", "git commit -m x", "git push", "git checkout main", "git merge x", "git fetch",
+            "git branch -D x", "git branch newbranch", "git stash", "git worktree add ../w", "git config user.name x",
+            "git tag v1", "git remote add o u", "git diff --output=x.patch", "git -c core.pager=x log",
+            "ln -s a b", "rm -rf x", "mv a b", "cp a b", "mkdir d", "chmod +x f", "touch f", "tee f",
+            "brew install x", "make test", "pip install x", "npm install", "./bootstrap.sh", "bash ./bootstrap.sh",
+            "af versions --record x", "af secret set k", "python3 x.py", "sed -i s/a/b/ f", "gsed -i.bak s/a/b/ f",
+            "gfind . -delete", "find . -exec rm {} +", "gh pr merge 3", "gh api -X POST repos/x/y", "xargs rm",
+            "rex run ls", "rex send x", "rex kill x", "watchdog.py init", "guard --install", "pipelinev2 start x",
+            "ssh slave 'git pull'", "ssh slave 'rm -rf x'", "ssh slave 'echo x > f'", "ssh slave", "ssh -L 1:2:3 slave ls",
+            "scp a slave:b", "bash -c 'git pull'", "bash script.sh", "eval ls", "$CMD", "ls $(rm x)", "ls `rm x`",
+            "echo x > notes.md", "echo x >> src/main.py", "cat a | tee f", "echo x > $F",
+            "install_watchdog_skill",
+        ], lambda r, c: self.assertRefused(r, c))
+
+    def test_one_write_part_refuses_the_whole_command(self):
+        self.table(["git status; git pull", "ls && rm x", "git log | tee f", "cat a & mv a b",
+                    "for f in a; do rm $f; done", "ls\nrm x", "git status || git pull --ff-only"],
+                   lambda r, c: self.assertRefused(r, c))
+
+    def test_the_watchdogs_own_files_may_be_written(self):
+        mem = self.memory()
+        self.table([
+            f"cat > .claude/docs/prompts/task-prompt-20261215.md <<'EOF'\nbody with $(rm x) and > y\nEOF",
+            f"cat > {self.proj}/docs/prompts/x-prompt-1.md <<'EOF'\nbody\nEOF",
+            f"echo note >> {mem}/project_x.md", f"printf '%s' a > {self.proj}/s-handoff.md",
+            "dqueue add --title 'a > b' | cat",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_a_heredoc_with_expansion_into_an_own_file_is_refused(self):
+        self.assertRefused(self.guard(self.bash("cat > a-prompt-1.md <<EOF\n$(rm x)\nEOF")))
+
+    def test_a_redirect_after_cd_needs_an_absolute_path(self):
+        self.assertRefused(self.guard(self.bash("cd /tmp && cat > a-prompt-1.md <<'EOF'\nx\nEOF")))
+
+    def test_the_message_names_the_command_and_the_route(self):
+        r = self.guard(self.bash("git pull --ff-only"))
+        self.assertRefused(r)
+        for part in ("git pull --ff-only", "rule 1", "work session", "sub-agent"):
+            self.assertIn(part, r.stderr)
+
+    def test_a_sub_agent_and_a_work_session_pass(self):
+        self.assertPass(self.guard(self.bash("git pull", agent_id="a1")))
+        self.live("data load #1a2b3c4d")
+        self.assertPass(self.guard(self.bash("git pull")))
+
+    def test_bad_input_passes(self):
+        for data in ({**self.bash("x"), "tool_input": None}, {**self.bash("x"), "tool_input": {}},
+                     {**self.bash("x"), "tool_input": {"command": 5}}):
+            self.assertPass(self.guard(data))
+
+    def test_a_command_that_cannot_be_read_is_refused(self):
+        self.assertRefused(self.guard(self.bash("echo 'open quote")))
+
+
 # 19, 20, 24. install into one settings file
 class TestInstall(Base):
     def setUp(self):
@@ -373,6 +458,15 @@ class TestInstall(Base):
         self.assertEqual(json.loads(self.settings.read_text())["hooks"]["PreToolUse"][0], other)
         self.assertEqual(len(self.backups()), 1)
         self.assertEqual((self.install().stdout.strip()), "present")
+
+    def test_a_guard_with_the_old_matcher_gets_bash(self):
+        old = {"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": 10}]}
+        self.settings.write_text(json.dumps({"hooks": {"PreToolUse": [old]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual([h["command"] for h in self.entries()], [HOOK_COMMAND])
+        self.assertEqual(len(json.loads(self.settings.read_text())["hooks"]["PreToolUse"]), 1)
+        self.assertEqual(self.install().stdout.strip(), "present")
 
     def test_a_missing_script_never_blocks(self):  # python3 exits 2 for a missing file, and 2 blocks the tool
         self.live(WATCHDOG)

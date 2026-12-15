@@ -25,7 +25,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W retire --session OLD --caller NEW [FRONT-END] [--yes]` | retire the old session after its successor is ready: any title for the successor that `handoff` recorded; with no record, a watchdog title and a successor with the same title or its new form |
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup` | one screen: the watchdog sessions, git, the Inbox outbox (the open decisions: `dqueue list`) |
-| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
+| `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`) and runs only read-only and routing Bash commands (`scripts/bashguard.py`: `git status`, `dqueue`, `rex session`, `watchdog.py start`, `ssh host '<read>'`; a `git pull`, `rm`, `ln` or a provisioning step is refused, and so is a compound command with one such part); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
