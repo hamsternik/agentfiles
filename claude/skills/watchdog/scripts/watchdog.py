@@ -82,7 +82,9 @@ FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
   plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
   label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
-  something renamed it. --rex S (label or id) overrides it. The window label is `watchdog (<project>:<machine>) #<short id>` (an old title: `<role> #<short id>`): no --label option.
+  something renamed it. --rex S (label or id) overrides it. claude runs below a small `sh` wrapper, so after /exit
+  the window holds the user's login shell (from the user record, not $SHELL) in the project folder. The first
+  prompt ends with "Keep the Rex session label <name>": the Rex start hook would rename the session otherwise. The window label is `watchdog (<project>:<machine>) #<short id>` (an old title: `<role> #<short id>`): no --label option.
 Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the project above the cwd), --json.
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
@@ -377,7 +379,7 @@ def new_plan(title, model, first_prompt="", effort=None, session=None, successor
     tail = _tail(session) if successor or is_watchdog(title) else ""
     prompt = (first_prompt.strip() + tail).strip()
     return {"session": session, "short": session[:8], "name": name, "argv": argv + ([prompt] if prompt else []),
-            "window_label": window_label_for(title, session)}
+            "window_label": window_label_for(title, session), "has_prompt": bool(prompt)}
 
 
 def _fable_refused(model, said):
@@ -455,7 +457,8 @@ def cmd_restore(a):
             print(warn, file=sys.stderr)
     text.append(" ".join(shlex.quote(x) for x in argv))
     _out(a, {**best, "older_forks": [f["session"] for f in forks], "argv": argv, "warning": warn,
-             "project_dir": a.project_dir, "window_label": window_label_for(best["title"], best["session"])},
+             "project_dir": a.project_dir, "window_label": window_label_for(best["title"], best["session"]),
+             "has_prompt": True},
          "\n".join(text))
     return 0
 

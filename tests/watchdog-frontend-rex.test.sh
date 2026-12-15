@@ -101,6 +101,7 @@ printf '%s\n' "$*" >> "$st/log"
 start_cmd() {  # the part of `window new` / `session new` after -c DIR ... -- : start the fake claude
   while [ "$1" != "-c" ]; do shift; done; cwd="$2"
   while [ "$1" != "--" ]; do shift; done; shift
+  [ "$1" = sh ] && shift 5   # the shell wrapper: sh -c SCRIPT sh SHELL, then the claude argv
   python3 "$st/sim.py" start "$cwd" "$@"
 }
 # like rex: -s takes a session id, its current label or the caller's block ($REX_BLOCK); an old label fails.
@@ -202,7 +203,8 @@ caller() {  # caller <session id> <cwd>: watchdog.py runs in a pane of that Rex 
 setup
 run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
 check "23 new: exits 0"                         [ "$rc" = 0 ]
-check "23 new: one window new with -c and --keep-open" grep -qE "^window new -s session:s1 watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- claude --session-id [0-9a-f-]{36} --model claude-opus-5-5 -n $TRE #[0-9a-f]{8} --remote-control $TRE #" "$st/log"
+check "23 new: one window new with -c and --keep-open" grep -qE "^window new -s session:s1 watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- sh -c .* sh /[^ ]+ claude --session-id [0-9a-f-]{36} --model claude-opus-5-5 -n $TRE #[0-9a-f]{8} --remote-control $TRE #" "$st/log"
+check "23 new: the prompt keeps the Rex session label"  logged "Keep the Rex session label \`proj\`: do not run \`rex session rename\`."
 check "23 new: label suffix = name suffix"     python3 -c 'import re,sys; l=open(sys.argv[1]).read(); a=re.search(r"watchdog-master #([0-9a-f]{8})",l).group(1); b=re.search(r" #([0-9a-f]{8}) --remote",l).group(1); c=re.search(r"--session-id ([0-9a-f]{8})",l).group(1); sys.exit(0 if a==b==c else 1)' "$st/log"
 check "23 new: reports the started name"       grep -qE "started $TRE #[0-9a-f]{8}" <<< "$out"
 teardown
@@ -220,7 +222,7 @@ setup
 printf '{"sessions":[{"session_id":"session:s0","label":"other"}]}\n' > "$st/rex-sessions.json"
 run start --title "$T" --model claude-opus-5-5 --frontend rex --project-dir "$PROJECT"
 check "32 session new: exits 0"                 [ "$rc" = 0 ]
-check "32 session new: one call with the window" grep -qE "^session new proj --window watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- claude --session-id " "$st/log"
+check "32 session new: one call with the window" grep -qE "^session new proj --window watchdog-master #[0-9a-f]{8} -c $PROJECT --keep-open -- sh -c .* sh /[^ ]+ claude --session-id " "$st/log"
 check "32 session new: no window new"           not_logged "^window new"
 check "32 session new: never in the caller's"   not_logged " -s (other|session:s0) "
 teardown
@@ -238,7 +240,7 @@ setup
 transcript "$OLD_ID" "$T #aaaaaaaa" "2026-11-24T10:00:00Z"
 run restore --title "$T" --frontend rex --project-dir "$PROJECT"
 check "25 restore: exits 0"                     [ "$rc" = 0 ]
-check "25 restore: window new with --resume"    logged "window new -s session:s1 watchdog-master #aaaaaaaa -c $PROJECT --keep-open -- claude --resume $OLD_ID -n $T #aaaaaaaa"
+check "25 restore: window new with --resume"    grep -qE "^window new -s session:s1 watchdog-master #aaaaaaaa -c $PROJECT --keep-open -- sh -c .* sh /[^ ]+ claude --resume $OLD_ID -n $TRE #aaaaaaaa" "$st/log"
 : > "$st/log"
 run restore --title "$T" --frontend rex --project-dir "$PROJECT"
 check "25 restore while live: exit 2"           [ "$rc" = 2 ]
@@ -262,7 +264,7 @@ old_pid="$(python3 "$st/sim.py" spawn "$OLD_ID" "$T #aaaaaaaa" "$PROJECT")"
 transcript "$OLD_ID" "$T #aaaaaaaa" "2026-11-24T10:00:00Z"
 run handoff --title "$T" --handoff-file docs/local/h.md --frontend rex --project-dir "$PROJECT"
 check "26 handoff: exits 0"                     [ "$rc" = 0 ]
-check "26 handoff: window new with --session-id" grep -qE "^window new .* -- claude --session-id " "$st/log"
+check "26 handoff: window new with --session-id" grep -qE "^window new .* -- sh -c .* sh /[^ ]+ claude --session-id " "$st/log"
 check "26 handoff: no send to any pane"         not_logged "^(send|send-key) "
 check "26 handoff: the old session still runs"  kill -0 "$old_pid"
 teardown
@@ -312,7 +314,7 @@ teardown
 
 # 30. no pane has the target pid → stop, no send
 setup; pair ready
-printf 'block:B1 1\nblock:B2 %s\n' "$new_pid" > "$st/pids"
+printf 'block:B1 99999999\nblock:B2 %s\n' "$new_pid" > "$st/pids"
 run retire --session "$OLD_ID" --caller "$NEW_ID" --frontend rex --yes
 check "30 pane not found: exit 9"               [ "$rc" = 9 ]
 check "30 pane not found: no send"              not_logged "^(send|send-key) "
