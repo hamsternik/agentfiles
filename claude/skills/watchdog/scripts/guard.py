@@ -20,6 +20,8 @@ MATCHER = "|".join((*PATH_KEYS, "Bash"))
 # A missing script must not block (exit 2 refuses the tool call). The uv shebang of watchdog.py picks the Python and
 # finds uv with a short PATH.
 HOOK_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" guard'
+# The Stop hook of the question rows (stophook.py): a decision question of the watchdog needs a dqueue row.
+STOP_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" stop-hook'
 PROMPT_DIRS = (".claude/docs/prompts", "docs/prompts")  # where a project part lives
 
 REFUSAL = """watchdog guard: {path} is not a file of the watchdog. A watchdog does no file work inline (rules.md, rule 1).
@@ -95,10 +97,21 @@ def _is_guard(hook):
     return isinstance(c, str) and "watchdog.py" in c and c.rstrip().endswith(" guard")
 
 
+def _add_stop(data):
+    """Add the Stop hook once. True when the settings changed. A Stop value of another shape raises ValueError."""
+    stop = data["hooks"].setdefault("Stop", [])
+    if not isinstance(stop, list):
+        raise ValueError("no JSON object with a hooks.Stop list")
+    if any(h.get("command") == STOP_COMMAND for g in stop for h in g.get("hooks", [])):
+        return False
+    stop.append({"matcher": "*", "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 10}]})
+    return True
+
+
 def install(settings, today=None):
-    """Add the PreToolUse hook to a settings.json once. Returns "added", "updated" (an older guard command replaced,
-    never a second guard) or "present". Backs up the old file.
-    A file that is not a JSON object with the usual shape is left alone (ValueError)."""
+    """Add the PreToolUse guard and the Stop hook to a settings.json once. Returns "added", "updated" (an older guard
+    command replaced, never a second guard, or the Stop hook added to a file that has the guard) or "present".
+    Backs up the old file. A file that is not a JSON object with the usual shape is left alone (ValueError)."""
     settings = Path(settings)
     text = settings.read_text(encoding="utf-8") if settings.exists() else ""
     data = json.loads(text) if text.strip() else {}
@@ -107,7 +120,10 @@ def install(settings, today=None):
     if not isinstance(groups, list):
         raise ValueError("no JSON object with a hooks.PreToolUse list")
     mine = [g for g in groups if any(_is_guard(h) for h in g.get("hooks", []))]
-    if any(g.get("matcher") == MATCHER and any(h.get("command") == HOOK_COMMAND for h in g["hooks"]) for g in mine):
+    has_guard = any(g.get("matcher") == MATCHER and any(h.get("command") == HOOK_COMMAND for h in g["hooks"])
+                    for g in mine)
+    stop_added = _add_stop(data)
+    if has_guard and not stop_added:
         return "present"
     if text:
         _backup(settings, text, today)

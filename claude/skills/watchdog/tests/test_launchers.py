@@ -102,7 +102,7 @@ class TestCliFrontend(CliBase):
         self.cli("handoff", "--title", T, "--handoff-file", "h.md", "--project-dir", PROJECT, "--frontend", "rex")
         news = [c for c in self.rex_calls() if c[:2] == ["window", "new"]]
         self.assertEqual(len(news), 1)
-        argv = news[0][news[0].index("--") + 1:]
+        argv = news[0][news[0].index("claude"):]  # after the shell wrapper
         self.assertEqual(argv[3:5], ["--model", "claude-sonnet-5-5"])
         self.rex_log.unlink()
         for p in self.procs:
@@ -185,12 +185,13 @@ class TestOldWindowLabel(unittest.TestCase):
 class FakeRex:
     """Answers the rex calls that the launcher makes; records each argv."""
 
-    def __init__(self, sessions=("proj",), windows=None, pids=None, caller=None, foreground=None):
+    def __init__(self, sessions=("proj",), windows=None, pids=None, caller=None, foreground=None, shells=None):
         self.calls = []
         self.sessions = list(sessions)  # labels; the id of label x is session:x
         self.windows = windows or {}  # session label -> [(window id, label, [block ids])]
         self.pids = pids or {}  # block id -> child pid
         self.foreground = foreground or {}  # block id -> foreground pid (Rex: the process that has the terminal)
+        self.shells = shells or {}  # block id -> the name of the child, when it is a shell
         self.caller = caller or self.sessions[0]  # the Rex session of the pane that runs watchdog.py
 
     @staticmethod
@@ -223,7 +224,7 @@ class FakeRex:
                 return ""
             if b not in self.pids:
                 return json.dumps({"last_exit": {"exit_code": 0}})
-            proc = {"last_exit": None, "child": {"pid": self.pids[b]}}
+            proc = {"last_exit": None, "child": {"pid": self.pids[b], "name": self.shells.get(b, "claude")}}
             if b in self.foreground:
                 fg = self.foreground[b]
                 proc["foreground"] = None if fg is None else {"pid": fg}
@@ -242,8 +243,12 @@ class TestRexLauncher(unittest.TestCase):
         self.addCleanup(env.stop)
         os.environ.pop("REX_BLOCK", None)
 
-    def rex(self, fake, session=None):
-        return launchers().get("rex", session=session, run=fake)
+    def rex(self, fake, session=None, ppids=None, shell="/opt/homebrew/bin/fish"):
+        return launchers().get("rex", session=session, run=fake, ppids=(lambda: ppids or {}), shell=(lambda: shell))
+
+    @staticmethod
+    def wrapped(argv, shell="/opt/homebrew/bin/fish"):  # what Rex runs: claude, then the login shell, same window
+        return ["sh", "-c", 'shell=$1; shift; "$@"; exec "$shell" -l', "sh", shell, *argv]
 
     def test_project_session_not_the_callers(self):  # 8
         fake = FakeRex(sessions=("other", "proj"))
@@ -262,7 +267,7 @@ class TestRexLauncher(unittest.TestCase):
         self.rex(fake).start(p)
         made = [c for c in fake.calls if c[:2] != ["session", "ls"]]
         self.assertEqual(made, [["session", "new", "proj", "--window", LABEL, "-c", PROJECT, "--keep-open", "--",
-                                 *p["argv"]]])
+                                 *self.wrapped(p["argv"])]])
 
     def test_rex_override_wins(self):  # 10
         fake = FakeRex(sessions=("proj", "S"))
@@ -303,9 +308,29 @@ class TestRexLauncher(unittest.TestCase):
         p = plan()
         started = self.rex(fake).start(p)
         self.assertEqual(fake.calls[-1], ["window", "new", "-s", "session:proj", LABEL, "-c", PROJECT, "--keep-open", "--",
-                                          *p["argv"]])
-        self.assertEqual(fake.calls[-1][-1], "the prompt")
+                                          *self.wrapped(p["argv"])])
+        self.assertEqual(fake.calls[-1][-1], "the prompt")  # the prompt is one argv item: no quoting, any characters
         self.assertEqual(started.window_label, LABEL)
+
+    def test_prompt_keeps_the_rex_session_label(self):  # 2026-12-15: the Rex start hook renames the session of a new claude
+        note = "Keep the Rex session label `proj`: do not run `rex session rename`."
+        for sessions, name in ((("proj",), "session in place"), (("other",), "session new")):
+            fake = FakeRex(sessions=sessions)
+            self.rex(fake).start({**plan(), "has_prompt": True})
+            call = [c for c in fake.calls if c[:2] in (["window", "new"], ["session", "new"])][-1]
+            self.assertTrue(call[-1].startswith("the prompt "), name)  # the prompt text stays first
+            self.assertTrue(call[-1].endswith(note), f"{name}: {call[-1]!r}")
+            self.assertEqual(call[call.index("claude"):-1], plan()["argv"][:-1], name)  # nothing else changes
+        fake = FakeRex(sessions=("proj", "S"))
+        self.rex(fake, session="S").start({**plan(), "has_prompt": True})
+        self.assertIn("label `S`:", fake.calls[-1][-1])  # --rex S: the label of that session
+        fake = FakeRex()
+        self.rex(fake).start(plan())  # a start with no prompt: no note
+        self.assertEqual(fake.calls[-1][-1], "the prompt")
+
+    def test_plans_say_whether_they_end_with_a_prompt(self):
+        self.assertTrue(wd.new_plan(T, "claude-opus-5-5", "go")["has_prompt"])
+        self.assertFalse(wd.new_plan("proj: x", "claude-opus-5-5")["has_prompt"])
 
     def test_find_pane(self):  # 22
         fake = FakeRex(windows={"proj": [("window:1", "a", ["block:1"]), ("window:2", LABEL, ["block:2", "block:3"])]},
@@ -324,6 +349,41 @@ class TestRexLauncher(unittest.TestCase):
         self.assertEqual((pane.session, pane.window, pane.block), ("session:proj", "window:1", "block:1"))
         self.assertEqual(r.find_pane(4242).block, "block:2")  # a started claude: child = foreground, as before
         self.assertIsNone(r.find_pane(999))
+
+    def test_find_pane_below_the_wrapper(self):  # 2026-12-15: sh runs claude, then execs the shell; sh has the terminal
+        fake = FakeRex(windows={"proj": [("window:1", LABEL, ["block:1"])]}, pids={"block:1": 100},
+                       foreground={"block:1": 100}, shells={"block:1": "sh"})
+        r = self.rex(fake, ppids={4242: 100, 100: 1, 555: 1})  # claude 4242 is a child of sh 100
+        self.assertEqual(r.find_pane(4242).block, "block:1")
+        self.assertIsNone(r.find_pane(555))  # a process of another tree
+
+    def test_find_ended_shell_after_claude(self):  # 2026-12-15: the window keeps a shell, so "no child" is not the test
+        fake = FakeRex(windows={"proj": [("window:1", LABEL, ["block:1"]),   # idle shell: claude is gone
+                                         ("window:2", LABEL, ["block:2"])]},  # sh still runs claude (pid 4242)
+                       pids={"block:1": 100, "block:2": 200}, foreground={"block:1": 100, "block:2": 200},
+                       shells={"block:1": "fish", "block:2": "sh"})
+        r = self.rex(fake, ppids={4242: 200, 200: 1, 100: 1})
+        self.assertEqual([p.window for p in r.find_ended(plan(), lambda label: label == LABEL)], ["window:1"])
+
+    def test_find_ended_shell_with_claude_typed_in(self):  # a shell where claude has the terminal is not ended
+        fake = FakeRex(windows={"proj": [("window:1", LABEL, ["block:1"])]}, pids={"block:1": 100},
+                       foreground={"block:1": 7277}, shells={"block:1": "fish"})
+        self.assertEqual(self.rex(fake, ppids={7277: 100}).find_ended(plan(), lambda label: True), [])
+
+    def test_find_ended_old_window_with_claude_as_child(self):  # a window started before this change: claude is the child
+        fake = FakeRex(windows={"proj": [("window:1", LABEL, ["block:1"])]}, pids={"block:1": 4242})
+        self.assertEqual(self.rex(fake).find_ended(plan(), lambda label: True), [])
+
+    def test_login_shell_from_the_user_record(self):  # 2026-12-15: $SHELL is zsh on the master, whose login shell is fish
+        mod = launchers()
+        from unittest import mock
+        rec = mock.Mock(pw_shell="/opt/homebrew/bin/fish")
+        with mock.patch("pwd.getpwuid", return_value=rec), mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
+            self.assertEqual(mod.rex.login_shell(), "/opt/homebrew/bin/fish")
+        with mock.patch("pwd.getpwuid", side_effect=KeyError), mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
+            self.assertEqual(mod.rex.login_shell(), "/bin/zsh")  # fallback 1
+        with mock.patch("pwd.getpwuid", side_effect=KeyError), mock.patch.dict(os.environ, {"SHELL": ""}):
+            self.assertEqual(mod.rex.login_shell(), "/bin/sh")  # fallback 2
 
     def test_find_pane_null_foreground(self):  # a null or missing foreground is no match, not a crash
         fake = FakeRex(windows={"proj": [("window:1", "a", ["block:1"])]}, pids={"block:1": 11},

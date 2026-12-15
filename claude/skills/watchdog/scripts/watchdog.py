@@ -32,6 +32,7 @@ sys.path.insert(0, str(_HERE))
 sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "scripts"))  # context.py stays there
 import context  # noqa: E402
 import guard  # noqa: E402
+import stophook  # noqa: E402
 import project  # noqa: E402
 
 LIVE_SECONDS = 120
@@ -72,7 +73,11 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the PreToolUse hook (its JSON on stdin): in a session with "(watchdog" in its name, Edit, Write and
            NotebookEdit pass only on the project memory, the project part, *handoff* files and
            *-prompt-*.md; exit 2 = refused. A sub-agent and every other session pass, also after an error.
-           --install: add the hook to the settings file F once (backup first); an older guard command is replaced
+           --install: add the hook to the settings file F once (backup first); an older guard command is replaced;
+           it adds the Stop hook of stop-hook too
+  stop-hook the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
+           question and made no `dqueue add|decide|default` call and no SendMessage is blocked once (rule 3);
+           a second stop of the turn (stop_hook_active) and every error pass
   help     this text
 
 FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
@@ -82,7 +87,9 @@ FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
   plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
   label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
-  something renamed it. --rex S (label or id) overrides it. The window label is `watchdog (<project>:<machine>) #<short id>` (an old title: `<role> #<short id>`): no --label option.
+  something renamed it. --rex S (label or id) overrides it. claude runs below a small `sh` wrapper, so after /exit
+  the window holds the user's login shell (from the user record, not $SHELL) in the project folder. The first
+  prompt ends with "Keep the Rex session label <name>": the Rex start hook would rename the session otherwise. The window label is `watchdog (<project>:<machine>) #<short id>` (an old title: `<role> #<short id>`): no --label option.
 Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the project above the cwd), --json.
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
@@ -377,7 +384,7 @@ def new_plan(title, model, first_prompt="", effort=None, session=None, successor
     tail = _tail(session) if successor or is_watchdog(title) else ""
     prompt = (first_prompt.strip() + tail).strip()
     return {"session": session, "short": session[:8], "name": name, "argv": argv + ([prompt] if prompt else []),
-            "window_label": window_label_for(title, session)}
+            "window_label": window_label_for(title, session), "has_prompt": bool(prompt)}
 
 
 def _fable_refused(model, said):
@@ -455,7 +462,8 @@ def cmd_restore(a):
             print(warn, file=sys.stderr)
     text.append(" ".join(shlex.quote(x) for x in argv))
     _out(a, {**best, "older_forks": [f["session"] for f in forks], "argv": argv, "warning": warn,
-             "project_dir": a.project_dir, "window_label": window_label_for(best["title"], best["session"])},
+             "project_dir": a.project_dir, "window_label": window_label_for(best["title"], best["session"]),
+             "has_prompt": True},
          "\n".join(text))
     return 0
 
@@ -757,6 +765,16 @@ def cmd_guard(a):
     return 0
 
 
+def cmd_stop_hook(a):
+    try:
+        out = stophook.block(json.loads(sys.stdin.read()), _session_name)
+    except Exception as e:  # a hook fails open: an error here must never block a session
+        return _err(f"stop-hook: not checked: {e}", 0)
+    if out:
+        print(out)
+    return 0
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):  # a usage error is exit 64 (2 is "refused")
         self.print_usage(sys.stderr)
@@ -861,12 +879,15 @@ def main(argv=None):
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
     add("public")
     add("whatsup")
+    add("stop-hook")
     p = add("guard")
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
     p.add_argument("--settings")
     a = ap.parse_args(argv)
     if a.cmd == "guard":
         return cmd_guard(a)
+    if a.cmd == "stop-hook":
+        return cmd_stop_hook(a)
     if a.cmd in ("init", "public", "whatsup"):
         try:
             return {"init": cmd_init, "public": cmd_public, "whatsup": cmd_whatsup}[a.cmd](a)
