@@ -344,7 +344,8 @@ class TestBash(Watchdog):
             "GIT_EXTERNAL_DIFF=rm git diff", "GIT_PAGER=rm git log", "PATH=/tmp/evil ls", "export PATH=/tmp/evil:$PATH",
             "/tmp/evil/watchdog.py status", "./ls", "/tmp/x/git status", "git log --ext-diff", "git cat-file --textconv x",
             "git grep -O sh foo", "af doctor --fix", "date -s x", "tail -f x",
-            "rex session kill x", "rex window run x", "rex session new", "rex window close",
+            "gdate --set=x", "git config --get x --unset", "git config -l --rename-section a b", "rex hosts add x",
+            "cat >a{b,c}-prompt-1.md", "echo x >a?-prompt-1.md", "rex session kill x", "rex window run x", "rex session new", "rex window close",
         ], lambda r, c: self.assertRefused(r, c))
 
     def test_safe_forms_still_pass(self):

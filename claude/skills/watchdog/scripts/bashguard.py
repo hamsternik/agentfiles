@@ -182,7 +182,7 @@ def _target_ok(op, target, may_write, cwd_changed):
         return True
     if target in ("/dev/null", "/dev/stderr", "/dev/stdout") or re.fullmatch(r"&\d", target):
         return True
-    if not target or "$" in target or "*" in target:
+    if not target or any(c in target for c in "$*?[]{}"):
         return False
     path = os.path.expanduser(target)
     if cwd_changed and not os.path.isabs(path):
@@ -245,7 +245,7 @@ def _read(name, args):
         return _sed(args)
     if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
         return "tail -f does not end"
-    if name == "date" and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
+    if name in ("date", "gdate") and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
         return "date -s sets the clock"
     if name == "hostname" and args:
         return "hostname with an argument sets the name"
@@ -288,7 +288,7 @@ def _git(args, _):
     if sub == "remote":
         return None if rest in ([], ["-v"], ["--verbose"]) or rest[:1] == ["show"] else "git remote changes state"
     if sub == "config":
-        return None if rest and rest[0] in allowed else "git config changes state"
+        return None if len(rest) == 2 and rest[0] in allowed and not rest[1].startswith("-") else "git config changes state"
     return None if all(a in allowed for a in rest) else f"git {sub} changes state"  # branch, tag: list only
 
 
@@ -315,6 +315,8 @@ ROUTING = frozenset("dqueue watchdog.py rex af ssh".split())
 def _rex(args, _):
     if not args or args[0] not in REX:
         return "rex: this subcommand is not a routing command"
+    if args[0] == "hosts" and len(args) > 1 and args[1] not in SUBCOMMAND_READ:
+        return "rex hosts: only list"
     if args[0] in ("session", "window") and (len(args) < 2 or args[1] not in SUBCOMMAND_READ):
         return f"rex {args[0]}: only list, info and rename"
     return None
