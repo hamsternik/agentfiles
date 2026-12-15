@@ -25,18 +25,24 @@ GIT_LIST_ONLY = {"worktree": {"list"}, "stash": {"list"}, "remote": {"-v", "--ve
                             "--verbose", "--merged", "--no-merged", "--contains"}}
 GH_READ = {"pr": {"view", "list", "diff", "checks", "status"}, "issue": {"view", "list", "status"},
            "run": {"view", "list"}, "repo": {"view"}, "api": None}
-GH_API_WRITE = frozenset("-X --method -f -F --field --raw-field --input".split())
+GH_API_WRITE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # also the attached forms: -XPOST
 # routing: the commands a watchdog uses to send the work on
 WATCHDOG_PY = frozenset("status restore start handoff ready retire whatsup help".split())
 REX = frozenset("whoami hosts ls list session window capture wait events actions focus".split())
 AF = frozenset("help inbox versions health doctor projects".split())
-SSH_NO = frozenset("-L -R -D -f -N -w -W -M -S".split())
-SSH_WITH_ARG = frozenset("-o -i -p -l -F -J -b -c -E -e -m -O -Q -B".split())
+SSH_FLAGS = frozenset("-T -q -n -4 -6 -v".split())  # any other ssh option can run a local command or open a tunnel
+SSH_WITH_ARG = frozenset("-p -i -l".split())
+SSH_OPTIONS = ("BatchMode=", "ConnectTimeout=", "StrictHostKeyChecking=")
+UNSAFE_ENV = re.compile(r"^(PATH|BASH_ENV|ENV|PAGER|EDITOR|VISUAL|IFS|LD_\w*|DYLD_\w*|GIT_\w*|SSH_\w*)=")
+TRUSTED_DIRS = ("/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin")
+SAFE_SED = (r"(\d+|\$)?(,(\d+|\$))?[pdq]", r"s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpIiMm0-9]*")  # a print or a plain substitution
+SUBCOMMAND_READ = frozenset("list ls info show rename current get".split())
+GIT_RISKY = ("--ext-diff", "--textconv", "-O", "--open-files-in-pager", "--output")
 SHELLS = frozenset("sh bash zsh".split())
 
 SPLIT = ";&|\n()"
 KEYWORDS = frozenset("if then elif else fi while until do done { } ! time".split())
-REDIRECT = re.compile(r"^(\d*|&)(>>?|>\||<<<?|<<|<)(.*)$", re.S)
+REDIRECT = re.compile(r"^(\d*|&|\{\w+\})(>>?|>\||<>|<<<?|<<|<)(.*)$", re.S)
 ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 
 
@@ -156,14 +162,14 @@ def _skip_heredoc(text, i, delim):
     return min(j, len(text))
 
 
-def check(command, may_write, cwd_changed=False):
+def check(command, may_write, cwd_changed=False, remote=False):
     """The reason to refuse command, or None. may_write(path) says whether a redirect may write that path."""
     try:
         segs = _parse(command)
     except Unsure as e:
         return f"{e}: not checked"
     for words, redirs in segs:
-        why = _segment(words, redirs, may_write, cwd_changed)
+        why = _segment(words, redirs, may_write, cwd_changed, remote)
         if why:
             return why
         if words and words[0] == "cd":
@@ -172,7 +178,7 @@ def check(command, may_write, cwd_changed=False):
 
 
 def _target_ok(op, target, may_write, cwd_changed):
-    if op.startswith("<"):
+    if op in ("<", "<<<"):
         return True
     if target in ("/dev/null", "/dev/stderr", "/dev/stdout") or re.fullmatch(r"&\d", target):
         return True
@@ -184,21 +190,27 @@ def _target_ok(op, target, may_write, cwd_changed):
     return may_write(Path(path))
 
 
-def _segment(words, redirs, may_write, cwd_changed):
+def _segment(words, redirs, may_write, cwd_changed, remote=False):
     for op, target in redirs:
         if not _target_ok(op, target, may_write, cwd_changed):
             return f"`{op} {target}` writes a file that is not a file of the watchdog"
     while words and (words[0] in KEYWORDS or ASSIGN.match(words[0])):
+        if UNSAFE_ENV.match(words[0]):
+            return f"`{words[0]}` changes how a program runs"
         words = words[1:]
     if not words:
         return None
     if words[0] in ("for", "case", "select", "function"):
         return None if words[0] == "for" and len(words) > 2 and words[2] == "in" else f"`{words[0]}` is not checked"
-    name = os.path.basename(words[0]) if "/" in words[0] and "$" not in words[0] else words[0]
-    args = words[1:]
     text = " ".join(words)
-    if "$" in name or not name:
+    name = _command_name(words[0])
+    if not name:
         return f"`{text}`: the command name is not known"
+    args = words[1:]
+    if name == "export" and any(UNSAFE_ENV.match(a) for a in args):
+        return f"`{text}`: changes how a program runs"
+    if remote and name in ROUTING:
+        return f"`{text}`: the other machine is read-only (rules.md, rule 9)"
     handler = HANDLERS.get(name)
     if handler:
         why = handler(args, may_write)
@@ -209,12 +221,46 @@ def _segment(words, redirs, may_write, cwd_changed):
     return f"`{text}`: {why}" if why else None
 
 
+def _command_name(word):
+    """The program name of a command word, or None when the word is not a known place: a path must lead to a system folder
+    or to ~/.claude/skills or ~/.local/bin."""
+    if re.match(r"^(\$HOME|\$\{HOME\})", word):
+        word = "~" + re.sub(r"^(\$HOME|\$\{HOME\})", "", word)
+    if "$" in word or not word:
+        return None
+    if "/" not in word:
+        return word
+    path = os.path.expanduser(word)
+    home = os.path.expanduser("~")
+    folder = os.path.dirname(path)
+    if folder in TRUSTED_DIRS or folder == f"{home}/.local/bin" or path.startswith(f"{home}/.claude/skills/"):
+        return os.path.basename(path)
+    return None
+
+
 def _read(name, args):
     if name in ("find", "gfind") and FIND_WRITE & set(args):
         return "find writes with this argument"
-    if name in ("sed", "gsed") and any(a.startswith("-i") or a == "--in-place" or re.fullmatch(r"-[a-zA-Z]*i\S*", a)
-                                       for a in args):
-        return "sed -i changes a file"
+    if name in ("sed", "gsed"):
+        return _sed(args)
+    if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
+        return "tail -f does not end"
+    if name == "date" and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
+        return "date -s sets the clock"
+    if name == "hostname" and args:
+        return "hostname with an argument sets the name"
+    return None
+
+
+def _sed(args):
+    """sed passes with -n/-E/-r and one script of a print, delete, quit or a plain substitution: the w and e commands
+    write a file or run a command, and so do -i and -f."""
+    rest = [a for a in args if a not in ("-n", "-E", "-r", "-s", "--quiet", "--silent", "--regexp-extended")]
+    script = next((a for a in rest if not a.startswith("-")), None)
+    if script is None or any(a.startswith("-") and a != "--" for a in rest):
+        return "sed passes only with -n and a print or a plain substitution script"
+    if not any(re.fullmatch(pat, script) for pat in SAFE_SED):
+        return "this sed script may write a file or run a command"
     return None
 
 
@@ -230,8 +276,8 @@ def _git(args, _):
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1:]
-    if any(a.startswith("--output") for a in rest):
-        return "this git argument writes a file"
+    if any(a.startswith(GIT_RISKY) for a in rest):
+        return "this git argument writes a file or runs a program"
     if sub in GIT_READ:
         return None
     allowed = GIT_LIST_ONLY.get(sub)
@@ -239,8 +285,8 @@ def _git(args, _):
         return f"git {sub} changes state"
     if sub in ("worktree", "stash"):
         return None if rest[:1] and rest[0] in allowed else f"git {sub} changes state"
-    if sub in ("remote",):
-        return None if not rest or rest[0] in allowed else f"git {sub} changes state"
+    if sub == "remote":
+        return None if rest in ([], ["-v"], ["--verbose"]) or rest[:1] == ["show"] else "git remote changes state"
     if sub == "config":
         return None if rest and rest[0] in allowed else "git config changes state"
     return None if all(a in allowed for a in rest) else f"git {sub} changes state"  # branch, tag: list only
@@ -251,15 +297,27 @@ def _uniq(args, _):  # a second file argument is the output file
 
 
 def _sort(args, _):
-    return "sort -o writes a file" if any(a == "-o" or a.startswith(("-o", "--output")) for a in args) else None
+    bad = any(re.match(r"^-[a-zA-Z]*o", a) or a.startswith(("--output", "--compress-program")) for a in args)
+    return "sort writes a file or runs a program with this argument" if bad else None
 
 
 def _gh(args, _):
     if not args or args[0] not in GH_READ:
         return "gh: only read commands"
     if args[0] == "api":
-        return "gh api writes with this argument" if GH_API_WRITE & set(args) else None
+        return "gh api writes with this argument" if any(a.startswith(GH_API_WRITE) for a in args) else None
     return None if len(args) > 1 and args[1] in GH_READ[args[0]] else f"gh {args[0]}: only read commands"
+
+
+ROUTING = frozenset("dqueue watchdog.py rex af ssh".split())
+
+
+def _rex(args, _):
+    if not args or args[0] not in REX:
+        return "rex: this subcommand is not a routing command"
+    if args[0] in ("session", "window") and (len(args) < 2 or args[1] not in SUBCOMMAND_READ):
+        return f"rex {args[0]}: only list, info and rename"
+    return None
 
 
 def _first_arg_in(allowed, label, deny=()):
@@ -273,13 +331,20 @@ def _first_arg_in(allowed, label, deny=()):
 def _ssh(args, may_write):
     i = 0
     while i < len(args) and args[i].startswith("-"):
-        if args[i] in SSH_NO:
-            return f"ssh {args[i]} opens a tunnel or a shell"
-        i += 2 if args[i] in SSH_WITH_ARG else 1
-    if i + 1 >= len(args):
-        return "ssh without a remote command is a shell"
+        if args[i] in SSH_FLAGS:
+            i += 1
+        elif args[i] in SSH_WITH_ARG:
+            i += 2
+        elif args[i] == "-o" and i + 1 < len(args) and args[i + 1].startswith(SSH_OPTIONS):
+            i += 2
+        else:
+            return f"ssh {args[i]} can run a local command or open a tunnel"
+    if i >= len(args) or "$" in args[i] or args[i].startswith("-"):
+        return "ssh host is not known"
     remote = " ".join(args[i + 1:])
-    return check(remote, lambda _p: False)  # the other machine is read-only (rule 9)
+    if not remote.strip():
+        return "ssh without a remote command is a shell"
+    return check(remote, lambda _p: False, remote=True)  # the other machine is read-only (rule 9)
 
 
 def _shell(args, may_write):
@@ -293,8 +358,8 @@ HANDLERS = {
     "bash": _shell, "sh": _shell, "zsh": _shell,
     "dqueue": lambda a, w: None,
     "watchdog.py": _first_arg_in(WATCHDOG_PY, "watchdog.py", deny=("--install",)),
-    "rex": _first_arg_in(REX, "rex"),
-    "af": _first_arg_in(AF, "af", deny=("--record",)),
+    "rex": _rex,
+    "af": _first_arg_in(AF, "af", deny=("--record", "--fix", "--apply")),
     "tailscale": _first_arg_in(frozenset(("status", "ip", "whois", "ping", "version")), "tailscale"),
     "uniq": _uniq, "guniq": _uniq, "sort": _sort, "gsort": _sort,
 }

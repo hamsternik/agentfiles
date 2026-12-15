@@ -333,6 +333,26 @@ class TestBash(Watchdog):
             "dqueue add --title 'a > b' | cat",
         ], lambda r, c: self.assertPass(r, c))
 
+    def test_bypasses_found_by_the_verifier_are_refused(self):  # the independent verify of 2026-12-15
+        self.table([
+            "git remote -v add o http://x/y", "git remote -v set-url o u", "gh api x -XDELETE", "gh api --method=POST x",
+            "gh api x -fa=b", "gh api x --input=f", "gsort -rno out.txt in.txt", "sort --compress-program=sh f",
+            "sed -n 'w sedout.txt' f", "sed 's/a/b/w /tmp/out' f", "sed -e 's/a/b/;w x' f", "sed -n '1e echo hi' f",
+            "sed 's/a/rm x/e' f", "gsed -f script f", "sed --in-place=.bak p f", "echo x <>x", "echo y {fd}>fdvar.txt",
+            "ssh -o ProxyCommand=rm slave ls", "ssh -F /x slave ls", "ssh -L1:2:3 slave ls", "ssh -fN slave ls",
+            "ssh $H ls", "ssh slave ''", "ssh slave 'dqueue add x'", "ssh slave 'watchdog.py start'",
+            "GIT_EXTERNAL_DIFF=rm git diff", "GIT_PAGER=rm git log", "PATH=/tmp/evil ls", "export PATH=/tmp/evil:$PATH",
+            "/tmp/evil/watchdog.py status", "./ls", "/tmp/x/git status", "git log --ext-diff", "git cat-file --textconv x",
+            "git grep -O sh foo", "af doctor --fix", "date -s x", "tail -f x",
+            "rex session kill x", "rex window run x", "rex session new", "rex window close",
+        ], lambda r, c: self.assertRefused(r, c))
+
+    def test_safe_forms_still_pass(self):
+        self.table(["gsed -n 1,5p a.md", "sed 's/a/b/g' f", "sed -n '$p' f", "git remote show origin",
+                    "gh api repos/x/y", "ssh -o ConnectTimeout=5 -p 22 slave 'git status'", "/usr/bin/git status",
+                    "$HOME/.claude/skills/watchdog/scripts/watchdog.py status", "~/.local/bin/dqueue list",
+                    "rex window list", "rex session info", "tail -n 5 a.md"], lambda r, c: self.assertPass(r, c))
+
     def test_a_heredoc_with_expansion_into_an_own_file_is_refused(self):
         self.assertRefused(self.guard(self.bash("cat > a-prompt-1.md <<EOF\n$(rm x)\nEOF")))
 
