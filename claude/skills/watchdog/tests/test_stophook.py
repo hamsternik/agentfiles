@@ -1,4 +1,4 @@
-"""Tests of `watchdog.py stop-hook`, the Stop hook that makes each decision question of a watchdog a dqueue row
+"""Tests of `watchdog.py decision-capture`, the Stop hook that makes each decision question of a watchdog a dqueue row
 (rules.md, rule 3), and of its install by `watchdog.py guard --install`.
 
 The hook reads the Stop JSON on stdin. Block: exit 0, `{"decision": "block", "reason": ...}` on stdout. Pass: exit 0, no
@@ -51,7 +51,7 @@ class StopBase(Base):
     def stop(self, transcript, **extra):
         data = {"session_id": SID, "hook_event_name": "Stop", "cwd": str(self.proj),
                 "transcript_path": str(transcript), **extra}
-        return subprocess.run([sys.executable, str(SCRIPT), "stop-hook"], input=json.dumps(data), text=True,
+        return subprocess.run([sys.executable, str(SCRIPT), "decision-capture"], input=json.dumps(data), text=True,
                               capture_output=True, env=self.env(), cwd=self.root)
 
     def assertBlocked(self, r, msg=None):
@@ -121,7 +121,7 @@ class TestPass(StopBase):
 
     def test_bad_input_passes(self):
         self.assertPass(self.stop(self.projects / "missing.jsonl"))
-        r = subprocess.run([sys.executable, str(SCRIPT), "stop-hook"], input="{ not json", text=True,
+        r = subprocess.run([sys.executable, str(SCRIPT), "decision-capture"], input="{ not json", text=True,
                            capture_output=True, env=self.env(), cwd=self.root)
         self.assertPass(r)
 
@@ -216,7 +216,7 @@ class TestInstallStop(StopBase):
         self.assertEqual(len(self.stops()), 1)
 
     def test_the_stop_command_runs_through_the_launcher(self):
-        self.assertIn('"$f" stop-hook', STOP_COMMAND)
+        self.assertIn('"$f" decision-capture', STOP_COMMAND)
         self.assertNotIn("python3", STOP_COMMAND)
 
 

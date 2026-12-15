@@ -83,8 +83,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            NotebookEdit pass only on the project memory, the project part, *handoff* files and
            *-prompt-*.md; exit 2 = refused. A sub-agent and every other session pass, also after an error.
            --install: add the hook to the settings file F once (backup first); an older guard command is replaced;
-           it adds the Stop hook of stop-hook too
-  stop-hook the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
+           it adds the Stop hook of decision-capture too
+  decision-capture the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
            question and made no `dqueue add|decide|default` call and no SendMessage is blocked once (rule 3);
            a second stop of the turn (stop_hook_active) and every error pass
   help     this text
@@ -846,7 +846,7 @@ def cmd_stop_hook(a):
         out = stophook.block(json.loads(sys.stdin.read()), _session_name,
                              lambda d: board.is_work_session(d.get("cwd") or os.getcwd(), d.get("session_id")))
     except Exception as e:  # a hook fails open: an error here must never block a session
-        return _err(f"stop-hook: not checked: {e}", 0)
+        return _err(f"decision-capture: not checked: {e}", 0)
     if out:
         print(out)
     return 0
@@ -965,14 +965,14 @@ def main(argv=None):
     p.add_argument("--title")
     p.add_argument("--result")
     p.add_argument("--question")
-    add("stop-hook")
+    add("decision-capture")
     p = add("guard")
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
     p.add_argument("--settings")
     a = ap.parse_args(argv)
     if a.cmd == "guard":
         return cmd_guard(a)
-    if a.cmd == "stop-hook":
+    if a.cmd == "decision-capture":
         return cmd_stop_hook(a)
     if a.cmd in ("init", "public", "whatsup", "board", "note"):
         try:
