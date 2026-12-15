@@ -4,11 +4,12 @@ set -euo pipefail
 . "$AF_ROOT/lib/common.sh"
 af_load_config
 
-# Claude: global agent rules for this host, logins.
-target="$HOME/.claude/CLAUDE.md"
+# Claude: host rules for this host, logins. The owner's ~/.claude/CLAUDE.md (his prompt
+# repo) imports ~/.claude/CLAUDE.host.md; a missing import is skipped. We never touch CLAUDE.md.
+target="$HOME/.claude/CLAUDE.host.md"
 src="$AF_ROOT/claude/CLAUDE.host.md"
 run mkdir -p "$HOME/.claude"
-if [[ ! -e "$target" ]]; then
+if [[ ! -e "$target" && ! -L "$target" ]]; then
   run ln -s "$src" "$target"
   ok "Linked $target -> $src"
 elif [[ "$(readlink "$target" 2>/dev/null)" == "$src" ]]; then
