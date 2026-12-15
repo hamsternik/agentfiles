@@ -365,6 +365,8 @@ class TestBash(Watchdog):
             "/any/where/tools/dqueue/bin/dqueue list", "$PWD/tools/dqueue/bin/dqueue add --title x",
             "git fetch", "git fetch origin", "git fetch --all -q", "git fetch origin main", "git branch --list '*question-row*'",
             "git branch -a", "git branch --contains abc", "git branch --merged main", "git branch", "pipelinev2 status x",
+            "~/.claude/inbox/af inbox add --title x", "$HOME/.claude/inbox/af inbox answer I-1 ok",
+            "/Users/x/.claude/inbox/af inbox add x", "A=~/.claude/inbox/af; $A inbox answer I-1 ok", "af inbox add x",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 -I $W start --title t",
         ], lambda r, c: self.assertPass(r, c))
 
@@ -373,7 +375,7 @@ class TestBash(Watchdog):
             "python3 ~/.claude/skills/watchdog/scripts/watchdog.py init", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py guard --install",
             "python3 /x/other.py status", "python3 -c 'print(1)'", "python3 -m http.server", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py",
             "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py status; rm x", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py status > out.txt", "/x/y/notwatchdog.py status",
-            "python3 $(echo /x)/watchdog.py status", "python3 /tmp/evil/watchdog.py status", "python3 ./watchdog.py status",
+            "python3 $(echo /x)/watchdog.py status", "/tmp/evil/af inbox add x", "./af inbox add x", "$X/af inbox add x", "~/.claude/inbox/af secret set k", "python3 /tmp/evil/watchdog.py status", "python3 ./watchdog.py status",
             "python3 watchdog.py status", "./dqueue add x", "/tmp/dqueue add x", "python3 $X/watchdog.py status",
             "$X/dqueue rm x", "W=/tmp/evil/watchdog.py; python3 $W status", "P=python3; $P /x/watchdog.py status",
             "true || W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W status",
@@ -454,6 +456,8 @@ class TestDocForms(Watchdog):
                 calls = [f"python3 {W_PATH} {rest}", f"python3 -I {W_PATH} {rest}", f"python3 $HOME/.claude/skills/watchdog/scripts/watchdog.py {rest}",
                          f"python3 $PWD/claude/skills/watchdog/scripts/watchdog.py {rest}", f"W={W_PATH}; python3 $W {rest}",
                          f"watchdog.py {rest}"]
+            elif form.startswith("af "):
+                calls = [form, f"~/.claude/inbox/{form}", f"$HOME/.claude/inbox/{form}", f"A=~/.claude/inbox/af; $A {form[3:]}"]
             else:
                 calls = [form]
             for call in calls:

@@ -229,13 +229,13 @@ def _segment(words, redirs, may_write, cwd_changed, remote=False):
 
 
 def _tool_name(word):
-    """watchdog.py or dqueue when word is a path of the agentfiles layout (.../skills/watchdog/scripts/watchdog.py,
-    .../tools/dqueue/bin/dqueue, ~/.local/bin/dqueue) that starts at /, ~, $HOME or $PWD; else None."""
+    """watchdog.py, dqueue or af when word is a path of the agentfiles layout (.../skills/watchdog/scripts/watchdog.py,
+    .../tools/dqueue/bin/dqueue, ~/.local/bin/dqueue, ~/.claude/inbox/af, .../bin/af) that starts at /, ~, $HOME or $PWD; else None."""
     w = HOME_FORMS.sub("/x", word)
     m = TOOL_TAIL.search(w)
     if "$" in w or not m or not w.startswith(("/", "~")):
         return None
-    return m.group(3) or m.group(4)
+    return m.group(3) or m.group(4) or m.group(5)
 
 
 def _python(args, may_write):
@@ -349,7 +349,7 @@ def _gh(args, _):
 
 
 ROUTING = frozenset("dqueue watchdog.py rex af ssh python python3".split())
-TOOL_TAIL = re.compile(r"(^|/)(skills/watchdog/scripts/(watchdog\.py)|(?:tools/dqueue/bin|\.local/bin)/(dqueue))$")
+TOOL_TAIL = re.compile(r"(^|/)(skills/watchdog/scripts/(watchdog\.py)|(?:tools/dqueue/bin|\.local/bin)/(dqueue)|(?:\.claude/inbox|bin)/(af))$")
 HOME_FORMS = re.compile(r"^(\$\{?(?:HOME|PWD)\}?)(?=/)")  # the only variables a path may start with
 
 
