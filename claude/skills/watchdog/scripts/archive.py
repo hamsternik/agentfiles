@@ -26,9 +26,12 @@ def git_state(cwd, default=DEFAULT):
     _, gitdir = _git(cwd, "rev-parse", "--absolute-git-dir")
     _, common = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     _, branch = _git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
-    _, status = _git(cwd, "status", "--porcelain")
+    _, status = _git(cwd, "status", "--porcelain=v1", "--ignored")
+    lines = status.splitlines()
+    ignored = [x[3:] for x in lines if x.startswith("!! ")]
+    status = "\n".join(x for x in lines if not x.startswith("!! "))
     has_default = _git(cwd, "rev-parse", "--verify", "-q", default)[0] == 0
-    return {"top": str(Path(top).resolve()), "branch": branch, "dirty": bool(status), "default": default,
+    return {"top": str(Path(top).resolve()), "branch": branch, "dirty": bool(status), "ignored": ignored, "default": default,
             "has_default": has_default,
             "merged": has_default and _git(cwd, "merge-base", "--is-ancestor", "HEAD", default)[0] == 0,
             "linked": Path(gitdir).resolve() != Path(common).resolve(), "main": str(Path(common).resolve().parent)}
@@ -41,6 +44,9 @@ def refusals(state):
     out = []
     if state["dirty"]:
         out.append(f"{state['top']} has uncommitted changes")
+    if state["linked"] and state["ignored"]:  # `git worktree remove` deletes them without a word
+        shown = ", ".join(state["ignored"][:5]) + (" …" if len(state["ignored"]) > 5 else "")
+        out.append(f"{state['top']} holds ignored files that removal would delete: {shown}")
     if not state["has_default"]:
         out.append(f"{state['default']} is not known in {state['top']}: cannot tell whether the work is merged")
     elif not state["merged"]:

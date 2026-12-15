@@ -100,6 +100,31 @@ class TestRefusals(ArchiveBase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("origin/main", r.stderr)
 
+    def test_ignored_files_would_be_lost_so_they_are_named(self):  # git worktree remove deletes them silently
+        self.worktree()
+        (self.main / ".git/info/exclude").write_text(".env\n")
+        (self.wt / ".env").write_text("SECRET=1\n")
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        r = self.archive()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(".env", r.stderr)
+        self.assertIn("ignored", r.stderr)
+
+    def test_ignored_files_in_the_main_checkout_do_not_matter(self):  # nothing is removed there
+        (self.main / ".git/info/exclude").write_text(".env\n")
+        (self.main / ".env").write_text("SECRET=1\n")
+        self.entry(WORK_ID, "fix x #cccccccc", self.main)
+        self.assertEqual(self.archive().returncode, 0)
+
+    def test_another_live_session_in_the_same_worktree(self):
+        self.worktree()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        (self.wt / "sub").mkdir()
+        self.entry("eeeeeeee-1111-2222-3333-444444444444", "other #eeeeeeee", self.wt / "sub")
+        r = self.archive()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("eeeeeeee", r.stderr)
+
     def test_there_is_no_force(self):
         self.entry(WORK_ID, "fix x #cccccccc", self.main)
         self.assertEqual(self.archive("--force").returncode, 64)

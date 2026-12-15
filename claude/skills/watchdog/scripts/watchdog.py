@@ -694,6 +694,11 @@ def cmd_archive(a):
         return _err(f"session {a.session} ({name!r}) is a watchdog: a watchdog is retired, never archived", 2)
     state = archive.git_state(target.get("cwd"))
     why = archive.refusals(state)
+    if state and state["linked"]:  # another live session in the same worktree would lose its folder
+        for d in live_entries():
+            cwd = Path(d.get("cwd") or "").resolve()
+            if d.get("sessionId") != a.session and (cwd == Path(state["top"]) or Path(state["top"]) in cwd.parents):
+                why.append(f"session {d.get('sessionId')} ({d.get('name')!r}) also runs in {state['top']}")
     if why:
         return _err(f"session {a.session} ({name!r}) is not archived: " + "; ".join(why) + " (ask the owner)", 2)
     gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
