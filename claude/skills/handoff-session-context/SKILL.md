@@ -54,7 +54,7 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 ## First steps of a successor (its first prompt says so)
 
 1. `python3 $W ready --session ${CLAUDE_SESSION_ID}`, then read the hand-off file and set the wake-ups and crons again.
-2. Retire the old session with the command of your first prompt:
+2. Archive the old session with the command of your first prompt (`retire` is its alias and still works):
    `python3 $W archive --session <old id> --caller ${CLAUDE_SESSION_ID} --frontend <F>` (dry run: check the plan),
    then the same with `--yes`. With `--frontend rex` it types `/rename deprecated <old name>` and `/exit` into the old pane, checks the new name,
    waits for the old process to end, and renames its window `archived-<label>`. It refuses without your `ready`. Exit 11:
@@ -63,7 +63,7 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 ## Watchdog CLI
 
 `$W` is the CLI of the skill `watchdog` (`~/.claude/skills/watchdog/SKILL.md`: every command, the front-ends, restore,
-retire, start, the decision queue). This skill uses `$W handoff`, `$W ready` and `$W archive`; the skill `watchdog` also has
+archive (alias: retire), start, the decision queue). This skill uses `$W handoff`, `$W ready` and `$W archive`; the skill `watchdog` also has
 `$W status`, `$W restore`, `$W start` and `python3 $W help`.
 
 ## Not in this skill
