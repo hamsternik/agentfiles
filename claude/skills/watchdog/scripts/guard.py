@@ -21,7 +21,7 @@ MATCHER = "|".join(PATH_KEYS)
 # finds uv with a short PATH.
 HOOK_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" guard'
 # The Stop hook of the question rows (stophook.py): a decision question of the watchdog needs a dqueue row.
-STOP_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" decision-capture'
+STOP_COMMAND = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" dqueue record'
 PROMPT_DIRS = (".claude/docs/prompts", "docs/prompts")  # where a project part lives
 
 REFUSAL = """watchdog guard: {path} is not a file of the watchdog. A watchdog does no file work inline (rules.md, rule 1).
