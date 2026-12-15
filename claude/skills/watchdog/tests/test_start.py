@@ -12,7 +12,7 @@ from test_frontends import FrontBase  # noqa: E402
 from test_watchdog import Base, OLD_ID, PROJECT, wd  # noqa: E402
 
 WORK = "data load"
-BRIEF = "Fix the queue test. Report to proj (watchdog) only, one line per milestone."
+BRIEF = "Fix the queue test. Send proj (watchdog) one line only: at the end or when blocked."
 
 MACHINES = ("## Machines\n\n| Machine | Checkout | Reach | Notes |\n|---|---|---|---|\n"
             "| master | ~/x | ssh | |\n| slave | ~/x | ssh | |\n\n## Report\n")

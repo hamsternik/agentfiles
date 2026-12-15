@@ -86,6 +86,10 @@ for anchor in \
   check "rules.md: $anchor"                     holds "$skill/rules.md" "$anchor"
 done
 
+# Silent board (rule 2): one line only, at the end or when blocked. No session or sub-agent sends milestone lines.
+check "no milestone lines in the skill"         lacks "$skill" 'per milestone|sends its milestone lines'
+check "test_start brief: no milestone lines"    lacks "$skill/tests/test_start.py" 'per milestone|sends its milestone lines'
+
 # Owner 2026-12-11: 50 % for every session; finish the active tasks, then hand off; no 40 % and no upper limit.
 check "rules.md: no 40 % limit"                 lacks "$skill/rules.md" "40 %"
 check "SKILL.md: no 40 % limit"                 lacks "$skill/SKILL.md" "40 %"

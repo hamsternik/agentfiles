@@ -13,8 +13,8 @@ project facts (owned areas, sessions, status sources, machines, report). Read th
 For each input from the owner, pick one route and name it in one line:
 1. **inline**: an answer from facts already in context or from at most ~3 read-only commands, with no file writes;
 2. **the owning session**: the work belongs to a running session (sessions table); send it there with the full context;
-3. **a sub-agent**: one-shot work with scope and outcome fixed and no expected back-and-forth; it sends its milestone lines to
-   the watchdog;
+3. **a sub-agent**: one-shot work with scope and outcome fixed and no expected back-and-forth; like a working session, it sends the
+   watchdog one line only: at the end (done + result) or when blocked (rule 2);
 4. **a new work session**: recon, spike, research, pilot, plan, TDD, and any task whose goal can change; also work with
    discussion, the owner's code or its own history (rule 8).
 
