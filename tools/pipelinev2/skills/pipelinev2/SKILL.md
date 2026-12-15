@@ -39,6 +39,7 @@ the PR exists. A `gh` or push failure exits 1 and keeps the worktree. Report the
 ## Rules
 
 - `verify` refuses uncommitted changes and a verifier label equal to the builder. `merge` and `pr` refuse a missing or failed
-  verdict, and a branch or main that moved after the verdict (merge main into the branch, then verify again).
+  verdict and a branch that moved after it. Main that moved after it: when its new commits touch no file of the
+  branch, `merge` merges main into the branch and runs the checks again itself (at most 3 times); else verify again.
 - A FAIL verdict: fix the cause (also a wrong repro command), record again, verify again. Never merge by hand.
 - Still ask the owner before a database write, a site request, a delete, a budget number or a requirement choice.
