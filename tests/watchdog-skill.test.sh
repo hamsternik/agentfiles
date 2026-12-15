@@ -59,10 +59,12 @@ for anchor in \
   "dqueue default" \
   "ScheduleWakeup" \
   "CronCreate" \
-  "one line per milestone" \
-  "each id with" \
-  "The owner discusses all project work in the watchdog chat" \
-  "dialog open: <topic>" \
+  "Silent board, one work session at a time" \
+  "one line only" \
+  "write each D-id with its title" \
+  "talks to that session directly" \
+  "ONE table" \
+  "watchdog.py note --state needs-you" \
   "Check before passing on" \
   "No polling" \
   "50 % of the context window" \

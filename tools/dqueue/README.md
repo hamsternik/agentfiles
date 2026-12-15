@@ -53,9 +53,10 @@ dqueue list                                           # open rows: D<nn> (title)
 dqueue --file docs/decisions/queue.md list            # the same, with an explicit file
 dqueue --file … --fresh [--ssh HOST] list --oldest-first
 dqueue --file … list --all | --json
-dqueue --file … ref D80 D84                           # D80 (title), D84 (title)
+dqueue --file … ref D80 D84                           # D80 (title), D84 (title); an obsolete row: D80 (a) → D90 (b)
 dqueue --file … next-id
 dqueue --file … add --title "<at most 8 words>" --item TEXT --default TEXT [--scope S] [--owner O]
+dqueue --file … add … --replaces D80                  # D80 becomes `obsolete <date>: replaced by D<new>`; one write
 dqueue --file … decide D80 "answer"
 dqueue --file … default D80                           # refused before 2 h or with a "none" default
 dqueue --file … close                                 # rows done > 7 days ago go to "## Closed"
@@ -64,6 +65,12 @@ dqueue --file … close                                 # rows done > 7 days ago
 The launcher finds its package by its own path; a link to it works. Library: put `tools/dqueue/skills/dqueue/scripts` on `sys.path`, then
 `import dqueue`. shelf-crawl `status.py` runs the CLI: `$DQUEUE_HOME/bin/dqueue` (tests), else `dqueue` on PATH.
 
+- `obsolete` status: `add --replaces D<nn>` takes the next id for the new row, ends the old open row with
+  `obsolete <YYYY-MM-DD>: replaced by D<new>` and adds `(replaces D<nn>)` to the end of the new item, in one write
+  (the freshness check runs first). A row that is not open: exit 2. `list` hides obsolete rows and writes
+  `D<new> (title; replaces D<old>)` in the first column (the list line keeps 3 columns for `status.py`); `--json` has
+  `replaces` and `replaced_by` (null when absent); `ref` follows the chain to the open row; `decide` and `default`
+  on an obsolete row: exit 2, `D<old> is obsolete: use D<new>`; `close` moves it after 7 days.
 - Exit codes: 0 ok, 1 not found or file error, 2 refused, 64 usage.
 - Age: `<n> h` under 24 h, `<n> d` from 24 h (rounded down), `?` for no date.
 - `--fresh` (reads): `git fetch`, then `git show <upstream>:<file>`; local edits and local commits that are not pushed
