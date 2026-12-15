@@ -27,7 +27,7 @@ GH_READ = {"pr": {"view", "list", "diff", "checks", "status"}, "issue": {"view",
            "run": {"view", "list"}, "repo": {"view"}, "api": None}
 GH_API_WRITE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")  # also the attached forms: -XPOST
 # routing: the commands a watchdog uses to send the work on
-WATCHDOG_PY = frozenset("status restore start handoff ready retire whatsup help note board".split())
+WATCHDOG_PY = frozenset("status restore start handoff ready retire archive whatsup help note board".split())
 REX = frozenset("whoami hosts ls list session window capture wait events actions focus".split())
 AF = frozenset("help inbox versions health doctor projects".split())
 SSH_FLAGS = frozenset("-T -q -n -4 -6 -v".split())  # any other ssh option can run a local command or open a tunnel
