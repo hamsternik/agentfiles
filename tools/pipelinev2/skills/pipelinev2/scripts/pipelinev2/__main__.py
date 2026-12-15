@@ -129,20 +129,13 @@ def checkout(repo, slug, name, sha):
     return path
 
 
-def cmd_verify(repo, a):
-    s = repo.state(a.slug)
-    if not s["repro"]:
-        raise Refused(f"no repro recorded for {a.slug}: run repro first")
-    if a.verifier.strip() == s["builder"].strip():
-        raise Refused(f"the verifier must be independent of the builder ({s['builder']})")
-    wt = Path(s["worktree"])
-    if wt.exists() and git(wt, "status", "--porcelain"):
-        raise Refused(f"{wt} has uncommitted changes: commit them first (the verdict covers commits only)")
-    main_sha, branch_sha = repo.sha("main"), repo.sha(s["branch"])
-    d = repo.dir(a.slug)
+def run_checks(repo, s, slug, main_sha, branch_sha):
+    """The checks of a verdict: the repro must FAIL on main and PASS on the branch, every suite must pass on the
+    branch. Clean detached checkouts; the repro files of the branch are copied into the main checkout."""
+    d = repo.dir(slug)
     reasons = []
-    main_co = checkout(repo, a.slug, "run-main", main_sha)
-    branch_co = checkout(repo, a.slug, "run-branch", branch_sha)
+    main_co = checkout(repo, slug, "run-main", main_sha)
+    branch_co = checkout(repo, slug, "run-branch", branch_sha)
     try:
         for f in s["repro"]["files"]:
             blob = subprocess.run(["git", "show", f"{branch_sha}:{f}"], cwd=str(repo.root),
@@ -164,6 +157,21 @@ def cmd_verify(repo, a):
     finally:
         for co in (main_co, branch_co):
             git(repo.root, "worktree", "remove", "--force", str(co), check=False)
+    return reasons, main_exit, branch_exit, suites
+
+
+def cmd_verify(repo, a):
+    s = repo.state(a.slug)
+    if not s["repro"]:
+        raise Refused(f"no repro recorded for {a.slug}: run repro first")
+    if a.verifier.strip() == s["builder"].strip():
+        raise Refused(f"the verifier must be independent of the builder ({s['builder']})")
+    wt = Path(s["worktree"])
+    if wt.exists() and git(wt, "status", "--porcelain"):
+        raise Refused(f"{wt} has uncommitted changes: commit them first (the verdict covers commits only)")
+    main_sha, branch_sha = repo.sha("main"), repo.sha(s["branch"])
+    reasons, main_exit, branch_exit, suites = run_checks(repo, s, a.slug, main_sha, branch_sha)
+    d = repo.dir(a.slug)
     v = {"slug": a.slug, "result": "fail" if reasons else "pass", "reasons": reasons, "verifier": a.verifier,
          "verifier_session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "builder": s["builder"],
          "scenario": a.scenario, "main_sha": main_sha, "branch_sha": branch_sha, "time": now(),
@@ -191,7 +199,7 @@ def with_verdict(message, verdict):
     return "\n\n".join(paras + [verdict])
 
 
-def check_verdict(repo, s, slug):
+def check_verdict(repo, s, slug, recheck_moved_main=False):
     """The refusals that merge and pr share: a pass verdict of an independent verifier for this branch and this main."""
     v = repo.load(slug, "verdict.json")
     if not v:
@@ -203,7 +211,50 @@ def check_verdict(repo, s, slug):
     if repo.sha(s["branch"]) != v["branch_sha"]:
         raise Refused(f"{s['branch']} moved after the verdict: verify again")
     if repo.sha("main") != v["main_sha"]:
-        raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+        if not recheck_moved_main:                   # pr: the base must be the verified one
+            raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+        v = recheck(repo, s, slug, v)                # merge: use cases 34-37
+    return v
+
+
+RECHECKS = 3
+
+
+def recheck(repo, s, slug, v):
+    """Main moved after a pass verdict (use cases 34-37, Nikita 2026-12-15). When the new main commits touch no
+    file of the branch, merge main into the branch and run the checks again (no new verifier run); else refuse.
+    Main that moves again during a re-check is re-checked again, at most RECHECKS times."""
+    fix_files = set(git(repo.root, "diff", "--name-only", v["main_sha"], v["branch_sha"]).split())
+    wt = Path(s["worktree"])
+    for _ in range(RECHECKS):
+        main_now = repo.sha("main")
+        if main_now == v["main_sha"]:
+            return v
+        new_files = sorted(set(git(repo.root, "diff", "--name-only", v["main_sha"], main_now).split()))
+        overlap = sorted(set(new_files) & fix_files)
+        if overlap:
+            raise Refused(f"main moved after the verdict and changed files of the branch ({', '.join(overlap)}): "
+                          "merge main into the branch, then an independent verify again")
+        if not wt.exists() or git(wt, "status", "--porcelain"):
+            raise Refused(f"main moved after the verdict; the re-check needs the clean worktree {wt}: verify again")
+        p = git(wt, "merge", "-q", "--no-edit", main_now, check=False)
+        if p.returncode:
+            git(wt, "merge", "--abort", check=False)
+            raise Refused(f"main moved after the verdict and does not merge into the branch: verify again")
+        branch_now = repo.sha(s["branch"])
+        print(f"re-check {slug}: main moved to {main_now[:7]} ({len(new_files)} files, none of the branch); "
+              f"the checks run again on {branch_now[:7]}")
+        reasons, main_exit, branch_exit, suites = run_checks(repo, s, slug, main_now, branch_now)
+        rc = {"time": now(), "main_sha": main_now, "branch_sha": branch_now, "files": new_files,
+              "main_exit": main_exit, "branch_exit": branch_exit, "suites": [x["exit"] for x in suites]}
+        v = dict(v, main_sha=main_now, branch_sha=branch_now, rechecks=v.get("rechecks", []) + [rc])
+        if reasons:
+            v.update(result="fail", reasons=[f"re-check after main {main_now[:7]}: {r}" for r in reasons])
+            repo.save(slug, v, "verdict.json")
+            raise Refused("the re-check failed: " + "; ".join(v["reasons"]))
+        repo.save(slug, v, "verdict.json")
+    if repo.sha("main") != v["main_sha"]:
+        raise Refused(f"main moved during {RECHECKS} re-checks: merge again later")
     return v
 
 
@@ -262,7 +313,7 @@ def cmd_merge(repo, a):
     s = repo.state(a.slug)
     if finish_mode(repo) == "pr":
         return cmd_pr(repo, a)
-    v = check_verdict(repo, s, a.slug)
+    v = check_verdict(repo, s, a.slug, recheck_moved_main=True)
     temp = None
     mc = repo.main_checkout
     if mc is None:                                   # no checkout on main: merge in a temporary one, then remove it
