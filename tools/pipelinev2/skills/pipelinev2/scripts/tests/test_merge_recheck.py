@@ -73,16 +73,18 @@ if __name__ == "__main__":
 
 class OverlapNames(Repo):
     def test_45_a_rename_on_the_branch_and_an_edit_of_the_old_path_on_main_overlap(self):
+        (self.root / "data.txt").write_text("a\n")
+        git(self.root, "add", "data.txt")
+        git(self.root, "commit", "-q", "-m", "data.txt")
         self.start_with_fix()
-        git(self.wt, "mv", "other.py", "other_renamed.py")
-        git(self.wt, "commit", "-q", "-m", "rename other.py")
-        fp(self.root, "suite", "bug", "--", sys.executable, "-c", "import other_renamed; assert other_renamed.OK")
+        git(self.wt, "mv", "data.txt", "data_renamed.txt")
+        git(self.wt, "commit", "-q", "-m", "rename data.txt")
         self.assertEqual(self.verify().returncode, 0)
-        (self.root / "other.py").write_text("OK = True\nEXTRA = 1\n")
-        git(self.root, "commit", "-q", "-am", "main edits other.py")
+        (self.root / "data.txt").write_text("a\nb\n")
+        git(self.root, "commit", "-q", "-am", "main edits data.txt")
         r = fp(self.root, "merge", "bug")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("other.py", r.stderr)
+        self.assertIn("data.txt", r.stderr)
 
     def test_46_a_path_with_a_space_is_one_file(self):
         self.start_with_fix()
