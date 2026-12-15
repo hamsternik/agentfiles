@@ -314,6 +314,19 @@ class TestFollowUp(BoardBase):
         self.assertEqual(self.execs(), [])
 
 
+class TestStartNoProjectFolder(BoardBase):
+    """tests/watchdog-frontend-rex.test.sh starts work sessions for a project folder that does not exist (a stub run):
+    there is no board to write to, so `start` goes on and writes nothing (it must not create the folder)."""
+
+    def test_a_missing_project_folder_is_not_created_and_does_not_stop_start(self):
+        gone = self.root / "home/u/Developer/proj"
+        r = self.cli("start", "--model", "claude-sonnet-5-5", "--title", "data load", "--first-prompt", "Do it.",
+                     "--project-dir", str(gone), "--frontend", "desktop", extra={"WATCHDOG_NOW": NOW})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(gone.exists())
+        self.assertIn("data load", r.stdout)
+
+
 class TestStartRegisters(BoardBase):
     def setUp(self):
         super().setUp()

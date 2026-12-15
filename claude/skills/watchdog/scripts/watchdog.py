@@ -548,7 +548,8 @@ def cmd_start(a):
     session = str(uuid.uuid4())
     plan = new_plan(a.title, a.model, _first_prompt(a, session), a.effort, session=session)
     plan["project_dir"] = a.project_dir
-    if not is_watchdog(a.title) and not (a.json or a.dry_run):  # a work session goes on the board
+    # a work session goes on the board; no project folder (a stub run), no board to write to
+    if not is_watchdog(a.title) and not (a.json or a.dry_run) and Path(a.project_dir).is_dir():
         try:
             board.update(a.project_dir, session, _now(), title=a.title, state="working")
         except (board.BoardError, OSError) as e:
