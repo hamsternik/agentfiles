@@ -693,7 +693,8 @@ def cmd_archive(a):
     target = {d.get("sessionId"): d for d in live_entries()}.get(a.session)
     name = (target or {}).get("name") or ""
     hand_off = (a.verify or a.caller or target is None or is_watchdog(base_title(name)) or "watchdog" in name.lower()
-                or name.startswith(("deprecated ", "moved to")) or bool(recorded_successors(a.session)))
+                or not name.strip() or name.lower().startswith(("deprecated ", "moved to"))
+                or bool(recorded_successors(a.session)))
     if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
         return cmd_retire(a)  # a loose watchdog-like title is refused there, never archived as a work session
     state = archive.git_state(target.get("cwd"))

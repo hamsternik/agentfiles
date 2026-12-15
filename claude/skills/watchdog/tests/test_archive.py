@@ -259,6 +259,19 @@ class TestOneCommand(ArchiveBase):
         r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
         self.assertEqual(r.returncode, 2, r.stderr)
 
+    def test_an_unnamed_session_is_never_archived_as_work(self):  # the verifier of 2026-12-15, gap 1
+        self.entry(WORK_ID, "", self.main)
+        r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_a_capitalized_deprecated_or_moved_name_is_a_hand_off_name(self):  # gap 3
+        for name in ("Deprecated data load #cccccccc", "Moved to rex: data load"):
+            self.entry(WORK_ID, name, self.main)
+            r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+            self.assertEqual(r.returncode, 2, f"{name}: {r.stderr}")
+            for f in self.sessions.glob("*.json"):
+                f.unlink()
+
     def test_verify_works_under_both_names(self):
         self.pair()
         for name in ("archive", "retire"):
