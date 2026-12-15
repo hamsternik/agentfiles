@@ -52,6 +52,7 @@ The watchdog never calls it. To ask the owner, in one step:
    --default "<recommended decision>"`. `dqueue add` reads the file again, takes the next id and writes the `open` row. With no
    Inbox on this machine the row is enough. Never rename or reuse an id; never edit the queue file by hand. A question that must
    never get a default (rule 4) gets `--default "none: <why>"`.
+   A Stop hook (`watchdog.py stop-hook`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer).
 3. The Inbox item reaches the page when the skill `triage-inbox` flushes the outbox.
 4. Set one wake-up for 2 h later: `ScheduleWakeup` (`delaySeconds=7200`) when the tool is in your list, else a one-shot
    `CronCreate`. Its prompt is `dqueue default D<nn>`.
@@ -67,7 +68,7 @@ The watchdog never calls it. To ask the owner, in one step:
 - A decision changes (a new fact, an unclear requirement): never edit the row. `dqueue add … --replaces D<nn>` ends the old
   row (`obsolete <YYYY-MM-DD>: replaced by D<new>`) and opens the new one. Answer the old Inbox item with
   `obsolete: replaced by D<new>` (`af inbox answer`) and open a new Inbox item for the new row.
-- **There is never a default** for: a deletion (rule 12), a plan or a spec, a rule text, a commit or a push, a write to a shared
+- **There is never a default** for: a deletion (rule 12), a plan or a spec, a rule text, a force-push, a push outside the project's push policy, a write to a shared
   or external system. The row stays open for the owner. A plan or spec starts only on the owner's explicit approval.
 
 ## 5. Check before passing on
@@ -116,7 +117,7 @@ live sessions "report here only", and retires the old session (`watchdog.py reti
 
 ## 10. Commit and push
 
-Commit only on the owner's word; push only on the owner's word. Never force-push. Never `--no-verify`.
+A work session commits its own work without asking. It pushes per the project's push policy (its CLAUDE.md); with none, only on the owner's word. Never force-push. Never `--no-verify`.
 
 ## 11. Bulk AI jobs: pilot, model, budget
 

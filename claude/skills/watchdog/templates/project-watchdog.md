@@ -21,7 +21,7 @@ first. This file holds only the project part. Project rules: the project `CLAUDE
 4. **Tell the sessions.** One message to each live session in the table: "The {{PROJECT}} watchdog is now <your session name>
    (<your id>); the old watchdog stops. Report here only, one line per milestone." A session on the other machine: send only when
    `ListAgents` lists it; else ask the owner to tell it.
-5. **Docs.** Current files that hold the old watchdog id get the new id; dated records keep the old id. Commit only on the owner's word.
+5. **Docs.** Current files that hold the old watchdog id get the new id; dated records keep the old id.
 6. **Retire the old watchdog**, if one runs: `watchdog.py retire --session <old id> --caller <your id> --frontend <F>` (dry run
    first, then `--yes`). Then tell the owner one line: ready, the new id, and "unpin the old watchdog (archive, not delete)".
 

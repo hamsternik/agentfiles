@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_frontends import FrontBase  # noqa: E402
-from test_watchdog import Base, OLD_ID, PROJECT  # noqa: E402
+from test_watchdog import Base, OLD_ID, PROJECT, wd  # noqa: E402
 
 WORK = "data load"
 BRIEF = "Fix the queue test. Report to proj (watchdog) only, one line per milestone."
@@ -176,11 +176,30 @@ class TestWorkSession(StartBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)["argv"][-1]
 
-    def test_only_the_first_prompt(self):
-        self.assertEqual(self.prompt("--first-prompt", BRIEF), BRIEF)
+    def test_the_first_prompt_and_the_done_block(self):
+        p = self.prompt("--first-prompt", BRIEF)
+        self.assertTrue(p.startswith(BRIEF + "\n\n"), p)
+        self.assertTrue(p.endswith(wd.DONE_BLOCK), p)
 
-    def test_only_the_prompt_file(self):
-        self.assertEqual(self.prompt("--prompt-file", "docs/x.md"), "Read docs/x.md first.")
+    def test_the_prompt_file_and_the_done_block(self):
+        p = self.prompt("--prompt-file", "docs/x.md")
+        self.assertTrue(p.startswith("Read docs/x.md first.\n\n"), p)
+        self.assertTrue(p.endswith(wd.DONE_BLOCK), p)
+
+    def test_no_prompt_stays_empty(self):
+        r = self.start("--title", WORK)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(wd.DONE_BLOCK, json.loads(r.stdout)["argv"][-1])
+
+    def test_done_block_text(self):
+        """The commit is part of the job; the push follows the project's push policy (owner 2026-12-15)."""
+        b = wd.DONE_BLOCK
+        for must in ("Done =", "make test", "make lint", "commit", "without asking", "push policy", "CLAUDE.md",
+                     "only on the owner's word", "force-push", "--no-verify", "domain or requirement gap",
+                     "database write", "site request", "delete", "budget number"):
+            self.assertIn(must, b)
+        self.assertNotIn("Ask for the commit", b)
+        self.assertNotIn("no commit", b.lower())
 
 
 # G2 3, 6: a watchdog keeps the successor text (retire waits for its `ready`)
@@ -221,10 +240,10 @@ class TestWorkDesktop(StartBase):
         return self.cli("start", "--model", "claude-opus-5-5", "--project-dir", str(self.proj), "--title", WORK,
                         "--frontend", "desktop", *extra, claudecode="1")
 
-    def test_prompt_with_no_added_text(self):
+    def test_prompt_gets_the_done_block_only(self):
         r = self.desktop("--first-prompt", BRIEF)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["prompt"], BRIEF)
+        self.assertEqual(json.loads(r.stdout)["prompt"], f"{BRIEF}\n\n{wd.DONE_BLOCK}")
 
     # G2 7: Desktop cannot start a session with no prompt
     def test_no_prompt_is_refused(self):

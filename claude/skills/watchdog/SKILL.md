@@ -26,6 +26,7 @@ Set-up: `W=~/.claude/skills/watchdog/scripts/watchdog.py` (agentfiles links this
 | `python3 $W restore --title T [FRONT-END]` | resume a session after an exit or a crash |
 | `python3 $W whatsup` | one screen: the watchdog sessions, git, the Inbox outbox (the open decisions: `dqueue list`) |
 | `python3 $W guard [--install --settings F]` | the PreToolUse hook of rule 1: a session with a watchdog title (the strict matcher of `context.py`) edits only its own files (project memory, project part, `*handoff*`, `*-prompt-*.md`); its sub-agents pass. The queue: only with the `dqueue` CLI. The watchdog step adds it to each work project |
+| `python3 $W stop-hook` | the Stop hook of rule 3 (`guard --install` adds it with the guard): in a session with a watchdog title, a turn that ends with a decision question ("Do you want…?", "Should I…?", "Which…?") and made no `dqueue add\|decide\|default` call and no SendMessage (the hand-off to the queue writer) is blocked once, with the reason to record the row; a question with a D-id, the rule 15 closing question and a second stop of the turn pass |
 
 FRONT-END: `--frontend terminal` (the default) runs `claude` in this terminal: use it from a plain terminal only (it refuses
 inside a Claude Code session). In a session use `--frontend rex` (a Rex window; the Rex session is named after the project
@@ -46,21 +47,20 @@ Run in a session whose folder is the project, on the machine where the watchdog 
 3. **Write the project part.** `python3 $W init [--local]`, then fill each section with Edit. The queue: `dqueue init --local-only`
    once in each clone (section D). `python3 $W public`: if `public`, write session titles and ids only (no
    employer, client or work names, no hostnames, no IPs, no emails). Show the owner the text and wait for his approval.
-4. **Commit** the project part only on the owner's word (never with `--local`); push only on the owner's word.
-5. **Start.** In Rex: `python3 $W start --model <m> --frontend rex` (the machine comes from the hostname; `--machine` overrides it). In the Desktop app:
+4. **Start.** In Rex: `python3 $W start --model <m> --frontend rex` (the machine comes from the hostname; `--machine` overrides it). In the Desktop app:
    `python3 $W start --model <m> [--machine …] --frontend desktop`, then call `mcp__ccd_session__start_session` with the printed
    `title`, `cwd`, `model`, `prompt`, `use_worktree: false`, `context: "fresh"` and `initiation: "user_asked"`; at once
    `mcp__ccd_session_mgmt__detach_session` with the new id (the watchdog is a top-level session, not nested under this one);
    check with `get_session` that `detached` is true. With neither: `--dry-run` prints the line; the owner runs it in a terminal
    in the project folder (`claude` starts there), on the right machine.
-6. **Tell the owner** one line: the new session, its machine and model, and that its first steps (project part, "Steps") run
+5. **Tell the owner** one line: the new session, its machine and model, and that its first steps (project part, "Steps") run
    there: its id, memory and docs, "report here only" to the live sessions, and the retire of the old watchdog.
 
 ## B. Hand-off
 
 At 50 % of the context window (the Stop hook of `handoff-session-context` asks; tell the owner one line and finish the active tasks first), or when a new session has tools this one
 lacks: write the state into the project part (sessions table with the time in UTC, open items, open D-rows, facts only this
-session knows) and raise its version line. Ask the owner in chat for the commit of the project part (no default). Then run the
+session knows) and raise its version line. Then run the
 hand-off of the skill `handoff-session-context` (`$W handoff …`, same machine, same model unless the owner says another; `--title`
 is `watchdog (<project>:<master|slave>)`, even when this session has another name). The successor retires this session (`$W retire`).
 
@@ -86,7 +86,7 @@ if it stops with `no .dqueue/`, run `dqueue init --local-only` (this clone only)
   --default "<recommended decision>" [--scope S]`; it prints `added D<nn>` (the same id as `$D`). (4) The wake-up for 2 h later:
   `ScheduleWakeup` with `delaySeconds=7200` and prompt `dqueue default D<nn>` when it is in your tool list (it works outside
   `/loop`; checked 2026-11-26), else a one-shot `CronCreate` at that local time. For a deletion, a plan or spec, a rule text,
-  a commit or push, or a write to a shared or external system: `--default "none: <why>"` (no wake-up needed).
+  a write to a shared or external system: `--default "none: <why>"` (no wake-up needed).
 - **The owner answers:** `dqueue decide D<nn> "<answer>"`, then `$A inbox answer <I-id from the item> "<answer>"`.
 - **A decision changes:** `dqueue add … --replaces D<nn>` (the old row becomes `obsolete …: replaced by D<new>`); then
   `$A inbox answer <old I-id> "obsolete: replaced by D<new>"` and a new Inbox item for the new row (the ask steps 1-2, with `--ref D<new>`).
