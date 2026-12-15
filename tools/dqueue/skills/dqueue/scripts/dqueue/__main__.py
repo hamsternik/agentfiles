@@ -130,6 +130,8 @@ def _write_cmd(a, path, now):
         why = table.title_refusal(a.title)
         if why:
             return _err(f"--title: {why}", 64)
+        if not a.replaces and table.replaces({"item": a.item}):
+            return _err(f"--item ends with a replaces note ({table.replaces({'item': a.item})}): use --replaces", 64)
     if not a.no_fresh:
         why, warning = fresh.write_refusal(path, a.ssh)
         if why:
