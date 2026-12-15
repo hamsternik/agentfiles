@@ -46,7 +46,7 @@ class BoardBase(FrontBase):
         (self.root / "dq.json").write_text(json.dumps(list(rows)))
 
     def row(self, did, title, owner, status="open"):
-        return {"id": did, "opened": "2026-12-15 10:00 UTC", "item": title, "scope": "", "default": "A",
+        return {"id": did, "opened": "2026-12-15 12:05 UTC", "item": title, "scope": "", "default": "A",
                 "owner": owner, "status": status, "title": title}
 
     def run_(self, *args, **kw):
@@ -166,12 +166,12 @@ class TestBoard(BoardBase):
     def test_the_queue_is_read_with_json_and_the_ssh_host(self):
         self.note(SESSION, "--title", "data load", "--state", "working")
         self.board("--queue-ssh", "slave")
-        self.assertIn("--fresh --ssh slave list --json", self.dq_log.read_text())
+        self.assertIn("--fresh --ssh slave list --all --json", self.dq_log.read_text())
 
     def test_no_queue_ssh_reads_the_local_queue(self):
         self.note(SESSION, "--title", "data load", "--state", "working")
         self.board()
-        self.assertIn("list --json", self.dq_log.read_text())
+        self.assertIn("list --all --json", self.dq_log.read_text())
         self.assertNotIn("--ssh", self.dq_log.read_text())
 
     def test_an_unreadable_queue_is_said_not_hidden(self):
@@ -217,6 +217,101 @@ class TestBoard(BoardBase):
         self.queue(self.row("D20", "x", OTHER[:8]))
         rows = self.rows("--ssh", "slave")
         self.assertEqual([r["dids"] for r in rows if r["machine"] == "slave"], [["D20"]])
+
+
+class TestFollowUp(BoardBase):
+    """Owner's defects of 2026-12-15 (the watchdog registered 8 sessions with short ids)."""
+
+    def rows(self, *args):
+        r = self.run_("board", "--json", *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["rows"]
+
+    # 1. a short id works for note and for the process match
+    def test_a_short_id_matches_the_live_session(self):
+        self.note(SHORT, "--title", "data load", "--state", "working")
+        self.live(SESSION, f"data load #{SHORT}")
+        (r,) = self.rows()
+        self.assertEqual(r["running"], "idle")
+
+    def test_a_full_id_after_a_short_id_is_the_same_row(self):
+        self.note(SHORT, "--title", "data load", "--state", "working")
+        self.note(SESSION, "--state", "done", "--result", "ok")
+        self.assertEqual(list(self.data()["sessions"]), [SESSION])
+        self.assertEqual(self.data()["sessions"][SESSION]["title"], "data load")
+
+    def test_a_short_id_finds_the_full_entry(self):
+        self.note(SESSION, "--title", "data load", "--state", "working")
+        self.note(SHORT, "--state", "done", "--result", "ok")
+        self.assertEqual(list(self.data()["sessions"]), [SESSION])
+        self.assertEqual(self.data()["sessions"][SESSION]["state"], "done")
+
+    def test_an_ambiguous_short_id_is_refused(self):
+        self.note(SESSION, "--state", "working")
+        self.note(SHORT + "-aaaa-bbbb-cccc-dddddddddddd", "--state", "working")
+        r = self.run_("note", "--session", SHORT, "--state", "done")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ambiguous", r.stderr)
+
+    def test_the_stop_hook_finds_a_short_id_entry(self):
+        import board
+        self.note(SHORT, "--state", "working")
+        self.assertTrue(board.is_work_session(str(self.proj), SESSION))
+        self.assertFalse(board.is_work_session(str(self.proj), OTHER))
+
+    # 2. the question is in the "needs you" row
+    def test_the_question_shows_even_with_an_older_result(self):
+        self.note(SESSION, "--title", "data load", "--state", "done", "--result", "step 1 merged")
+        self.note(SESSION, "--state", "needs-you", "--question", "Which load order?")
+        out = self.run_("board").stdout
+        self.assertIn("Which load order?", out)
+        self.assertNotIn("step 1 merged", out)
+
+    def test_a_row_of_the_queue_gives_the_question_when_the_note_has_none(self):
+        self.note(SESSION, "--title", "data load", "--state", "working")
+        self.queue(self.row("D12", "load order of the test data", SHORT))
+        (r,) = self.rows()
+        self.assertIn("D12", r["question"])
+        self.assertIn("load order of the test data", self.run_("board").stdout)
+
+    # 3. the way out of "needs you": the owner decided the row of the session
+    def queue_all(self, *rows):
+        self.queue(*rows)
+
+    def test_a_decided_row_after_the_note_ends_needs_you(self):
+        self.note(SESSION, "--title", "data load", "--state", "needs-you", "--question", "Which order?")
+        self.queue(self.row("D12", "order", SHORT, status="decided 2026-12-15: A"))
+        (r,) = self.rows()
+        self.assertEqual((r["state"], r["dids"]), ("working", []))
+
+    def test_a_decided_row_from_before_the_note_does_not_end_it(self):
+        row = self.row("D10", "old", SHORT, status="decided 2026-12-14: A")
+        row["opened"] = "2026-12-14 09:00 UTC"
+        self.note(SESSION, "--title", "data load", "--state", "needs-you", "--question", "Which order?")
+        self.queue(row)
+        (r,) = self.rows()
+        self.assertEqual(r["state"], "needs you")
+
+    def test_an_open_row_keeps_needs_you(self):
+        self.note(SESSION, "--title", "data load", "--state", "needs-you", "--question", "Which order?")
+        self.queue(self.row("D12", "order", SHORT), self.row("D11", "older", SHORT, status="decided 2026-12-15: A"))
+        (r,) = self.rows()
+        self.assertEqual((r["state"], r["dids"]), ("needs you", ["D12"]))
+
+    def test_the_watchdog_can_note_another_session_back_to_working(self):
+        self.note(SESSION, "--title", "data load", "--state", "needs-you", "--question", "Which order?")
+        self.note(SHORT, "--state", "working")
+        self.assertEqual(self.rows()[0]["state"], "working")
+
+    # 4. a failed registration in `start` is visible and stops the start
+    def test_start_refuses_when_the_board_file_is_broken(self):
+        self.board_file.parent.mkdir(parents=True)
+        self.board_file.write_text("{nope")
+        r = self.run_("start", "--model", "claude-sonnet-5-5", "--title", "data load", "--first-prompt", "Do it.")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("board", r.stderr)
+        self.assertIn("not started", r.stderr)
+        self.assertEqual(self.execs(), [])
 
 
 class TestStartRegisters(BoardBase):

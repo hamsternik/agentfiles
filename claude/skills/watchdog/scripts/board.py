@@ -51,11 +51,35 @@ def load(f):
     return data
 
 
+def resolve(sessions, session):
+    """The key of `sessions` that names the session. A short id (the first characters) and a full id are the same
+    session. An id that fits 2 entries is ambiguous (BoardError). No match: the id itself."""
+    if session in sessions:
+        return session
+    hits = [k for k in sessions if k.startswith(session) or session.startswith(k)]
+    if len(hits) > 1:
+        raise BoardError(f"{session}: ambiguous, it fits {', '.join(sorted(hits))}")
+    return hits[0] if hits else session
+
+
+def find_live(live, sid):
+    """The live entry of a board key (a full or a short id), or None."""
+    if sid in live:
+        return live[sid]
+    hits = [e for k, e in live.items() if isinstance(k, str) and k.startswith(sid)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def update(project_dir, session, now, title=None, state=None, result=None, question=None):
-    """Create or change the entry of a session. Returns the entry. The question is dropped when the state is not
-    needs-you. A file that is not a board is never overwritten (BoardError)."""
+    """Create or change the entry of a session (a short id works). Returns the entry. The question is dropped when the
+    state is not needs-you. A file that is not a board is never overwritten (BoardError)."""
     f = path(project_dir)
     data = load(f)
+    key = resolve(data["sessions"], session)
+    if key != session and len(session) > len(key):  # the full id replaces the short key
+        data["sessions"][session] = data["sessions"].pop(key)
+    elif key != session:
+        session = key
     s = data["sessions"].setdefault(session, {"title": "", "state": "working", "result": "", "question": ""})
     for key, val in (("title", title), ("state", state), ("result", result), ("question", question)):
         if val is not None:
@@ -77,14 +101,14 @@ def update(project_dir, session, now, title=None, state=None, result=None, quest
 def is_work_session(project_dir, session):
     """True when the session is on the board of the project (the Stop hook: it fails open on any error)."""
     try:
-        return bool(session) and session in load(path(project_dir))["sessions"]
+        return bool(session) and any(session.startswith(k) for k in load(path(project_dir))["sessions"])
     except (BoardError, OSError, project.ProjectError):
         return False
 
 
 def queue_rows(project_dir, queue_ssh=None):
-    """(the rows of `dqueue list --json`, error text or None). queue_ssh: read the newest copy over ssh."""
-    argv = ["dqueue"] + (["--fresh", "--ssh", queue_ssh] if queue_ssh else []) + ["list", "--json"]
+    """(the rows of `dqueue list --all --json`, error text or None). queue_ssh: read the newest copy over ssh."""
+    argv = ["dqueue"] + (["--fresh", "--ssh", queue_ssh] if queue_ssh else []) + ["list", "--all", "--json"]
     try:
         r = subprocess.run(argv, text=True, capture_output=True, cwd=str(project.roots(project_dir)[1]),
                            timeout=SSH_TIMEOUT * 2)
@@ -124,17 +148,36 @@ def remote_board(project_dir, host, env=os.environ):
     return data, None
 
 
+def _minute(text):
+    """'2026-12-15T12:00:05Z' or '2026-12-15 12:00 UTC' -> '2026-12-15 12:00' (the queue keeps minutes)."""
+    return text.replace("T", " ")[:16]
+
+
+def _answered(mine, noted):
+    """True when the session asked after `noted` (its note time) and every row it opened since is decided."""
+    since = [q for q in mine if _minute(q.get("opened", "")) >= _minute(noted)] if noted else []
+    return bool(since) and all(q.get("status") != "open" for q in since)
+
+
 def rows(boards, queue, live):
-    """The table rows. boards: [(machine, data, is_local)]; queue: dqueue rows; live: sessionId -> live entry."""
+    """The table rows. boards: [(machine, data, is_local)]; queue: all rows of dqueue; live: sessionId -> live entry.
+    needs you = an open row of the session, or the note needs-you that no row answered yet."""
     out = []
     for machine, data, local in boards:
         for sid, s in data["sessions"].items():
             short = sid[:8]
-            dids = [q["id"] for q in queue if q.get("status") == "open" and q.get("owner") in (short, sid)]
-            state = "needs you" if dids or s.get("state") == "needs-you" else SHOWN.get(s.get("state"), s.get("state"))
-            running = None if not local else (live.get(sid) or {}).get("status") or "not running"
+            mine = [q for q in queue if q.get("owner") in (short, sid) or (q.get("owner") or "").startswith(sid)]
+            open_ = [q for q in mine if q.get("status") == "open"]
+            dids = [q["id"] for q in open_]
+            asks = bool(dids) or (s.get("state") == "needs-you" and not _answered(mine, s.get("updated", "")))
+            state = "needs you" if asks else ("working" if s.get("state") == "needs-you" else
+                                              SHOWN.get(s.get("state"), s.get("state")))
+            question = s.get("question", "") if state == "needs you" else ""
+            if state == "needs you" and not question and open_:
+                question = "; ".join(f"{q['id']} ({q.get('title') or q.get('item', '')})" for q in open_)
+            running = None if not local else (find_live(live, sid) or {}).get("status") or "not running"
             out.append({"machine": machine, "session": sid, "short": short, "title": s.get("title", ""),
-                        "state": state, "running": running, "dids": dids, "question": s.get("question", ""),
+                        "state": state, "running": running, "dids": dids, "question": question,
                         "result": s.get("result", ""), "updated": s.get("updated", "")})
     out.sort(key=lambda r: r["updated"], reverse=True)  # newest first, then the stable sort by state
     return sorted(out, key=lambda r: ORDER.get(r["state"], 9))
@@ -153,7 +196,7 @@ def render(rs, errors):
     else:
         cols = [(r["machine"], f"{r['title'] or '-'} #{r['short']}", _state_text(r),
                  r["running"] or "-", (f"asks: {r['question']}" if r["state"] == "needs you" and r["question"]
-                                       and not r["result"] else r["result"]) or "-", r["updated"][5:16].replace("T", " "))
+                                       else r["result"]) or "-", r["updated"][5:16].replace("T", " "))
                 for r in rs]
         head = ("machine", "session", "state", "process", "last result / question", "updated (UTC)")
         w = [max(len(x[i]) for x in cols + [head]) for i in range(5)]

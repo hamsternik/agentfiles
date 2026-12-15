@@ -104,7 +104,7 @@ if it stops with `no .dqueue/`, run `dqueue init --local-only` (this clone only)
 
 `python3 $W board` (add `--ssh slave --queue-ssh slave` when the project part names the other machine). It prints ONE table:
 each work session with its machine, state, open D-ids and last result, and a line for each source it could not read. Show that
-table, then the git state (`whatsup`) if the owner asks. A "needs you" row stays until its session runs `note --state working`.
+table, then the git state (`whatsup`) if the owner asks. A "needs you" row ends when the owner decides its dqueue row (the session asked after its note), or when a session or the watchdog runs `note --state working`. `--session` takes a full or a short id. The row shows the question.
 Answer first; name what you did not check (rules.md, rule 5). Do not write milestone lines in the owner's chat.
 
 ## Not in this skill
