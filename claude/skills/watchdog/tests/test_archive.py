@@ -254,10 +254,47 @@ class TestOneCommand(ArchiveBase):
         r = self.cli("archive", "--session", WORK_ID, "--caller", "bbbbbbbb-1111-2222-3333-444444444444", "--json")
         self.assertEqual(r.returncode, 2, r.stderr)
 
-    def test_a_loose_watchdog_like_title_is_refused_not_archived_as_work(self):
-        self.entry(WORK_ID, "proj: watchdog hand-off at 50 % #cccccccc", self.main)
-        r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+    def test_a_work_session_with_watchdog_in_its_name_is_work(self):  # the watchdog, 2026-12-15: strict matcher only
+        for name in ("proj: watchdog hand-off at 50 % #cccccccc", "agentfiles: watchdog bash guard #cccccccc",
+                     "agentfiles: watchdog board model #cccccccc"):
+            self.entry(WORK_ID, name, self.main)
+            r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+            self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
+            self.assertEqual(json.loads(r.stdout)["type"], ["/exit"], name)
+            for f in self.sessions.glob("*.json"):
+                f.unlink()
+
+    def test_the_strict_watchdog_titles_stay_a_hand_off(self):  # both forms; no successor: refused
+        for name in ("proj (watchdog-master) #cccccccc", "watchdog (proj:master) #cccccccc"):
+            self.entry(WORK_ID, name, self.main)
+            r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--json")
+            self.assertEqual(r.returncode, 2, f"{name}: {r.stderr}")
+            for f in self.sessions.glob("*.json"):
+                f.unlink()
+
+    def test_a_short_id_names_the_session(self):  # the board and note accept it; archive must too
+        self.entry(WORK_ID, "agentfiles: watchdog bash guard #cccccccc", self.main)
+        r = self.cli("archive", "--session", "cccccccc", "--project-dir", str(self.main), "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["session"], WORK_ID)
+        self.assertEqual(self.cli("retire", "--session", "cccccccc", "--json").returncode, 0)
+
+    def test_a_short_id_that_fits_two_sessions_is_refused(self):
+        self.entry(WORK_ID, "one #cccccccc", self.main)
+        self.entry("cccccccc-9999-2222-3333-444444444444", "two #cccccccc", self.main)
+        r = self.cli("archive", "--session", "cccccccc", "--json")
         self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("ambiguous", r.stderr)
+
+    def test_an_unknown_short_id_is_not_running(self):
+        r = self.cli("archive", "--session", "ffffffff", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("not running", r.stderr)
+
+    def test_a_short_caller_id_works_in_a_hand_off(self):
+        self.pair()
+        r = self.cli("archive", "--session", "aaaaaaaa", "--caller", "bbbbbbbb", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_an_unnamed_session_is_never_archived_as_work(self):  # the verifier of 2026-12-15, gap 1
         self.entry(WORK_ID, "", self.main)

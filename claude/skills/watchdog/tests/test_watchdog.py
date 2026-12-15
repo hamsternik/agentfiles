@@ -439,12 +439,13 @@ class TestReadyRetire(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("title", r.stderr)
 
-    def test_loose_title_is_not_a_watchdog_title(self):  # owner 2026-12-11: one strict matcher
-        for name in ("proj: watchdog hand-off at 50 % #aaaaaaaa", "x-watchdog #aaaaaaaa"):
+    def test_loose_title_is_not_a_watchdog_title(self):  # owner 2026-12-11: one strict matcher; archive: a work session
+        for name in ("proj: watchdog hand-off at 50 % #aaaaaaaa", "x-watchdog #aaaaaaaa",
+                     "agentfiles: watchdog bash guard #aaaaaaaa"):
             self.live(OLD_ID, name)
             r = self.retire()
-            self.assertEqual(r.returncode, 2, name)
-            self.assertIn("not a watchdog title", r.stderr)
+            self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
+            self.assertEqual(json.loads(r.stdout)["type"], ["/exit"], name)  # no /rename: not the hand-off
             for f in self.sessions.glob("*.json"):
                 f.unlink()
 
