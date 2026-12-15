@@ -134,6 +134,60 @@ class Replaces(Base):
         self.assertEqual(self.dq("ref", "D10").stdout, "D10 (old) → D11 (mid) → D41 (new)\n")
 
 
+class Edges(Base):
+    """Cases that a hand-written or odd queue can hold."""
+
+    def test_48_a_cyclic_chain_does_not_loop(self):
+        self.q.write_text(queue(
+            row("D10", "2026-11-20", "**a** — x", status="obsolete 2026-11-21: replaced by D11"),
+            row("D11", "2026-11-20", "**b** — y", status="obsolete 2026-11-22: replaced by D10")))
+        self.assertEqual(self.dq("ref", "D10").stdout, "D10 (a) → D11 (b)\n")
+        self.assertEqual(self.dq("list").stdout, "")
+        self.assertEqual(len(self.dq("list", "--all").stdout.splitlines()), 2)
+
+    def test_49_ref_from_a_closed_row_follows_a_chain_that_is_closed_too(self):
+        self.q.write_text(queue(row("D41", "2026-11-25", "**c** — z (replaces D11)")).replace(
+            "| C03 | D40 | 2026-10-01 | x | dropped |\n",
+            "| C03 | D40 | 2026-10-01 | x | dropped |\n"
+            "| C04 | D10 | 2026-11-01 | **a** — x | obsolete 2026-11-02: replaced by D11 |\n"
+            "| C05 | D11 | 2026-11-02 | **b** — y (replaces D10) | obsolete 2026-11-03: replaced by D41 |\n"))
+        self.assertEqual(self.dq("ref", "D10").stdout, "D10 (a) → D11 (b) → D41 (c)\n")
+
+    def test_50_a_pipe_in_the_item_survives_add_replaces(self):
+        self.q.write_text(queue(OLD))
+        r = self.dq("add", "--title", "redo", "--item", "pick a | b", "--default", "A", "--replaces", "D10")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = self.by_id()
+        self.assertEqual(rows["D41"]["item"], "**redo** — pick a | b (replaces D10)")
+        self.assertEqual(rows["D10"]["status"], "obsolete 2026-11-26: replaced by D41")
+        self.assertEqual(len(self.q.read_text().splitlines()), len(queue(OLD).splitlines()) + 1)
+
+    def test_51_a_plain_add_cannot_fake_a_replaces_note(self):
+        """An item that itself ends in "(replaces D10)" would link two rows with no obsolete status."""
+        self.q.write_text(queue(OLD))
+        before = self.q.read_bytes()
+        r = self.dq("add", "--title", "fake", "--item", "x (replaces D10)", "--default", "A")
+        self.assertEqual(r.returncode, 64, r.stderr)
+        self.assertIn("--replaces", r.stderr)
+        self.assert_unchanged(before)
+
+    def test_51_with_replaces_the_real_note_is_the_last_one(self):
+        self.q.write_text(queue(OLD, row("D11", "2026-11-20", "**other** — y")))
+        r = self.dq("add", "--title", "redo", "--item", "x (replaces D11)", "--default", "A", "--replaces", "D10")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = self.by_id()
+        self.assertEqual(rows["D10"]["status"], "obsolete 2026-11-26: replaced by D41")
+        self.assertEqual(rows["D11"]["status"], "open")
+        self.assertEqual({x["id"]: x["replaces"] for x in self.rows_json("--all")}["D41"], "D10")
+
+    def test_52_a_dangling_successor_ends_the_chain(self):
+        self.q.write_text(queue(row("D10", "2026-11-20", "**a** — x", status="obsolete 2026-11-21: replaced by D99")))
+        r = self.dq("ref", "D10")
+        self.assertEqual((r.returncode, r.stdout), (0, "D10 (a)\n"), r.stderr)
+        self.assertEqual(self.dq("list").stdout, "")
+        self.assertIn("D10 is obsolete: use D99", self.dq("decide", "D10", "B").stderr)
+
+
 class ReplacesFresh(FreshBase):
     def test_47_an_outdated_file_is_refused_like_any_write(self):
         self.newer_upstream()
