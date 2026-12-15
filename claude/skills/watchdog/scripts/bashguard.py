@@ -11,7 +11,7 @@ from pathlib import Path
 
 READ = frozenset("""
 ls gls cat gcat head ghead tail gtail wc gwc grep ggrep egrep rg cut gcut tr gtr nl column jq
-date gdate pwd echo printf test [ true false : which type stat gstat file diff du gdu df ps pgrep uname whoami
+cmp date gdate pwd echo printf test [ true false : which type stat gstat file diff du gdu df ps pgrep uname whoami
 hostname id basename dirname realpath readlink sleep sha256sum shasum md5 lsof cd export unset
 find gfind sed gsed
 """.split())
@@ -229,13 +229,22 @@ def _segment(words, redirs, may_write, cwd_changed, remote=False):
 
 
 def _tool_name(word):
-    """watchdog.py, dqueue or af when word is a path of the agentfiles layout (.../skills/watchdog/scripts/watchdog.py,
-    .../tools/dqueue/bin/dqueue, ~/.local/bin/dqueue, ~/.claude/inbox/af, .../bin/af) that starts at /, ~, $HOME or $PWD; else None."""
-    w = HOME_FORMS.sub("/x", word)
-    m = TOOL_TAIL.search(w)
-    if "$" in w or not m or not w.startswith(("/", "~")):
+    """watchdog.py, dqueue or af when word is the agentfiles tool by path, else None. A path may start with ~, $HOME or the
+    home folder (any clone or link under it), or be relative to the project: $PWD/x, ./x, x (the clone itself). No `..`."""
+    if ".." in word.split("/"):
         return None
-    return m.group(3) or m.group(4) or m.group(5)
+    home = os.path.expanduser("~")
+    w = os.path.expanduser(re.sub(r"^\$\{?HOME\}?(?=/)", home, word))
+    rel = re.sub(r"^(\$\{?PWD\}?/|\./)", "", w)
+    if not rel.startswith("/") and "$" not in rel:  # relative: only the layout of the clone
+        return TOOLS_IN_CLONE.get(rel)
+    if "$" in w or not w.startswith(home + "/"):
+        return None
+    inside = w[len(home) + 1:]
+    for tail, name in {**TOOLS_IN_CLONE, **TOOLS_IN_HOME}.items():
+        if inside == tail or inside.endswith("/" + tail):
+            return name
+    return None
 
 
 def _python(args, may_write):
@@ -253,6 +262,8 @@ def _command_name(word):
     or to ~/.claude/skills or ~/.local/bin."""
     if re.match(r"^(\$HOME|\$\{HOME\})", word):
         word = "~" + re.sub(r"^(\$HOME|\$\{HOME\})", "", word)
+    if ".." in word.split("/"):
+        return None
     if "/" in word and (tool := _tool_name(word)):
         return tool
     if "$" in word or not word:
@@ -349,8 +360,10 @@ def _gh(args, _):
 
 
 ROUTING = frozenset("dqueue watchdog.py rex af ssh python python3".split())
-TOOL_TAIL = re.compile(r"(^|/)(skills/watchdog/scripts/(watchdog\.py)|(?:tools/dqueue/bin|\.local/bin)/(dqueue)|(?:\.claude/inbox|bin)/(af))$")
-HOME_FORMS = re.compile(r"^(\$\{?(?:HOME|PWD)\}?)(?=/)")  # the only variables a path may start with
+TOOLS_IN_CLONE = {"claude/skills/watchdog/scripts/watchdog.py": "watchdog.py", "tools/dqueue/bin/dqueue": "dqueue",
+                  "bin/af": "af"}  # where the clone of agentfiles keeps them
+TOOLS_IN_HOME = {".claude/skills/watchdog/scripts/watchdog.py": "watchdog.py", ".claude/inbox/af": "af",
+                 ".local/bin/dqueue": "dqueue"}  # the links the steps make
 
 
 def _rex(args, _):
