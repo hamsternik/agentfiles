@@ -88,6 +88,8 @@ if it stops with `no .dqueue/`, run `dqueue init --local-only` (this clone only)
   `/loop`; checked 2026-11-26), else a one-shot `CronCreate` at that local time. For a deletion, a plan or spec, a rule text,
   a write to a shared or external system: `--default "none: <why>"` (no wake-up needed).
 - **The owner answers:** `dqueue decide D<nn> "<answer>"`, then `$A inbox answer <I-id from the item> "<answer>"`.
+- **A decision changes:** `dqueue add … --replaces D<nn>` (the old row becomes `obsolete …: replaced by D<new>`); then
+  `$A inbox answer <old I-id> "obsolete: replaced by D<new>"` and a new Inbox item for the new row (the ask steps 1-2, with `--ref D<new>`).
 - **The wake-up:** `dqueue default D<nn>`; it refuses (exit 2) when the row may not take its default. Then
   `$A inbox answer <I-id> "<the status line it printed>"`, and tell the owner in one line.
 - `dqueue list [--all] [--json]`: the open rows as `D<nn> (<title>)  <status>  <age>`. `dqueue --fresh list`: the newest copy.
