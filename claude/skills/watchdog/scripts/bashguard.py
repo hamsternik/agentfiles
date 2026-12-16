@@ -42,10 +42,10 @@ SHELLS = frozenset("sh bash zsh".split())
 SUB = "$\0SUB"  # stands in a word for a command substitution; the "$" keeps it unknown for every other check
 # A substitution's output is not known, so it may not be an argument of a command that some argument turns into a write.
 ARGUMENT_WRITES = frozenset("find gfind sed gsed sort gsort uniq guniq awk gawk gh date gdate hostname printf export "
-                            "bash sh zsh ssh python python3 xcrun rtk af".split())
+                            "bash sh zsh ssh python python3 xcrun rtk af file".split())
 # git takes a substitution only from these: they print a commit id or a folder
 GIT_ID = re.compile(r"git (-C \S+ )?(merge-base|rev-parse)( (--short|--verify|--show-toplevel|[\w.][\w./^~@-]*))*")
-RTK = frozenset("ls read grep git gh find wc diff".split())  # rtk test, err, summary and proxy run any command
+RTK = frozenset("ls read grep git gh find wc diff ps du df".split())  # rtk test, err, summary and proxy run any command
 
 SPLIT = ";&|\n()"
 KEYWORDS = frozenset("if then elif else fi while until do done { } ! time".split())
@@ -55,6 +55,19 @@ ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 
 class Unsure(Exception):
     """The command text is not safe to read: refuse."""
+
+
+class Word(str):
+    """A word after quote removal. literal: the shell passes it as it is (no variable, substitution, brace or glob)."""
+    literal = True
+
+    def __new__(cls, value, typed):
+        word = super().__new__(cls, value)
+        bare = re.sub(r"\\.|'[^']*'", "", re.sub(r'(?<!\$)\'[^\']*\'|\\.', "", typed), flags=re.S)
+        quoted = "".join(re.findall(r'"(?:\\.|[^"\\])*"', bare, flags=re.S))
+        outside = re.sub(r'"(?:\\.|[^"\\])*"', "", bare, flags=re.S)
+        word.literal = not (re.search(r"[$`]", quoted) or re.search(r"[$`{*?\[]", outside))
+        return word
 
 
 def _substitution(text, i):
@@ -72,9 +85,13 @@ def _substitution(text, i):
             continue
         if quote == "'":
             quote = "" if c == "'" else quote
-        elif text.startswith("$(", j):
+        elif c == "`" or text.startswith("$(", j):
             j = _substitution(text, j)[1]
             continue
+        elif text.startswith("${", j) and not re.compile(r"\$\{\w+\}").match(text, j):
+            break  # ${x:-)} holds a bracket that does not close the substitution
+        elif not quote and (text.startswith("$'", j) or re.compile(r"(?<![\w-])case\s").match(text, j)):
+            break  # the same for $'…' and a case pattern
         elif quote:
             quote = "" if c == quote else quote
         elif c in "'\"":
@@ -113,7 +130,7 @@ def _parse(text):
                 cur = raw = None
                 return
         else:
-            words.append(cur)
+            words.append(Word(cur, raw))
             cur = raw = None
             return
         if op == "<<":
@@ -357,6 +374,8 @@ def _read(name, args):
         return _sed(args)
     if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
         return "tail -f does not end"
+    if name == "file" and any(a == "--compile" or re.match(r"-[a-zA-Z]*C", a) for a in args):
+        return "file -C writes a magic file"
     if name == "printf" and any(a.startswith("-v") for a in args):
         return "printf -v sets a shell variable"
     if name in ("date", "gdate") and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
@@ -447,8 +466,8 @@ def _awk(args, _):
             break
         else:
             return f"awk {args[i]} is not allowed"
-    if i >= len(args) or re.fullmatch(r"\$\{?\w+\}?", args[i]):
-        return "the awk program is not known"
+    if i >= len(args) or not all(a.literal for a in args[:i + 1]):
+        return "the awk program is not known: an option or the program holds a shell expansion"
     program = args[i]
     if any(a.startswith("-") and a != "-" for a in args[i + 1:]):
         return "awk takes no option after the program"

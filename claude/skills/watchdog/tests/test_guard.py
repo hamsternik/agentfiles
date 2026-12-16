@@ -559,6 +559,17 @@ class TestReadOnlyGaps(Watchdog):
         self.refused("rtk git push", "rtk gh pr merge 93", "rtk rm x", "rtk proxy rm x", "rtk test rm x",
                      "rtk err rm x", "rtk summary rm x", "rtk find . -delete", "rtk init -g", "rtk", "rtk read a > b")
 
+    def test_bypasses_of_the_verify_of_2026_12_16(self):
+        self.refused("awk $'BEGIN{\\x73ystem(\"rm x\")}'", "P='system(\"rm x\")'; awk \"BEGIN{$P}\"",
+                     "P='{print > \"o\"}'; awk \" $P\" f", "awk -F$E '1' 'BEGIN{system(\"rm x\")}'",
+                     "awk -v$E x=1 'BEGIN{system(\"rm x\")}'", "awk -F $E '1' 'BEGIN{system(\"rm x\")}'",
+                     "gawk {-i,inplace,'{print}'} f", "echo \"$(echo ${x:-)} '\"' )\" ; rm x ; echo \\'",
+                     "echo \"$(echo ${x#)} '\"' )\" ; rm x ; echo \\'",
+                     "echo \"$(case x in x) echo '\"' ;; esac)\"; rm x; echo \\'",
+                     "echo $(echo $'\\'' )", "file $(echo -C) -m x", "file -C -m x")
+        self.passes("echo $(echo ${HOME})", "awk '{print $1}' *.log", "awk -F'|' '{print $1}' f", "file a.md",
+                    "rtk ps aux", "rtk du -sh .", "rtk df -h")
+
     def test_gh_reads(self):
         self.passes("gh pr view 1", "gh pr diff 1", "gh pr list", "gh pr checks 1", "gh api repos/x/y")
         self.refused("gh api -iXPOST repos/x/y", "gh api x -if a=b")
