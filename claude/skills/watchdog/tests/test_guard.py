@@ -570,6 +570,17 @@ class TestReadOnlyGaps(Watchdog):
         self.passes("echo $(echo ${HOME})", "awk '{print $1}' *.log", "awk -F'|' '{print $1}' f", "file a.md",
                     "rtk ps aux", "rtk du -sh .", "rtk df -h")
 
+    def test_bypasses_of_the_second_verify(self):
+        d = "D=~/.local/bin/dqueue; "
+        self.refused(d + "awk $D; rm x", d + "awk -F $D 'BEGIN{system(\"rm x\")}'",
+                     "P='system(\"rm x\")'; awk \"BEGIN{ x=\\\"'\\\"; $P; y=\\\"'\\\" }\"",
+                     "echo \"$(echo $\\\n{x:-)} '\"' )\" ; rm x ; echo \\'", "echo \"$\\\n(rm x)\"",
+                     "echo \"$(c\\\nase x in x) echo '\"' ;; esac)\"; rm x; echo \\'", "file --compil -m x")
+        self.passes("watchdog.py status \\\n --title x", "awk \"{print \\$1}\" f")
+
+    def test_an_error_inside_the_guard_refuses(self):
+        self.assertRefused(self.guard(self.bash("echo " + "$(" * 3000 + "ls" + ")" * 3000)))
+
     def test_gh_reads(self):
         self.passes("gh pr view 1", "gh pr diff 1", "gh pr list", "gh pr checks 1", "gh api repos/x/y")
         self.refused("gh api -iXPOST repos/x/y", "gh api x -if a=b")

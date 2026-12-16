@@ -63,11 +63,29 @@ class Word(str):
 
     def __new__(cls, value, typed):
         word = super().__new__(cls, value)
-        bare = re.sub(r"\\.|'[^']*'", "", re.sub(r'(?<!\$)\'[^\']*\'|\\.', "", typed), flags=re.S)
-        quoted = "".join(re.findall(r'"(?:\\.|[^"\\])*"', bare, flags=re.S))
-        outside = re.sub(r'"(?:\\.|[^"\\])*"', "", bare, flags=re.S)
-        word.literal = not (re.search(r"[$`]", quoted) or re.search(r"[$`{*?\[]", outside))
+        word.literal = _literal(typed)
         return word
+
+
+def _literal(typed):
+    """True when the shell expands nothing in this typed word."""
+    quote, i = "", 0
+    while i < len(typed):
+        c = typed[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c in "$`":
+            return False
+        elif quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "{*?[":
+            return False
+        i += 1
+    return True
 
 
 def _substitution(text, i):
@@ -81,6 +99,8 @@ def _substitution(text, i):
     while j < len(text):
         c = text[j]
         if c == "\\" and quote != "'":
+            if text.startswith("\n", j + 1):
+                break  # a joined line may spell ${ or case
             j += 2
             continue
         if quote == "'":
@@ -111,6 +131,8 @@ def _parse(text):
     removed from the words; a substitution becomes SUB. Raises Unsure for `<(`, a quote that stays open and a heredoc
     that the shell would expand and run."""
     segs, words, redirs, heredocs, subs, sep = [], [], [], [], [], ""
+    if "$\\\n" in text:
+        raise Unsure("a line break after `$`")
     cur = raw = None  # the word as it is (quotes removed) and as typed
     waiting = None  # a redirect operator that waits for its target word
     i, n = 0, len(text)
@@ -230,6 +252,14 @@ def _skip_heredoc(text, i, delim):
 
 
 def check(command, may_write, cwd_changed=False, remote=False, known=None):
+    """_check, and a refusal for an error inside it: the hook passes a command when the guard crashes."""
+    try:
+        return _check(command, may_write, cwd_changed, remote, known)
+    except Exception as e:  # noqa: BLE001
+        return f"the guard could not read this command ({type(e).__name__}): not checked"
+
+
+def _check(command, may_write, cwd_changed, remote, known):
     """The reason to refuse command, or None. may_write(path) says whether a redirect may write that path. known: the
     tool variables of the command that holds this substituted command."""
     try:
@@ -246,7 +276,8 @@ def check(command, may_write, cwd_changed=False, remote=False, known=None):
             plain = False
         for name in [n for n in known if any(re.match(rf"{n}(\+?=|$)", w) for w in words)]:
             del known[name]
-        words = [known.get(w.strip("${}"), w) if re.fullmatch(r"\$\w+|\$\{\w+\}", w) else w for w in words]
+        words = [Word(known[n], w) if re.fullmatch(r"\$\w+|\$\{\w+\}", w) and (n := w.strip("${}")) in known else w
+                 for w in words]  # typed as $NAME: not literal
         for inner in subs:
             if check(inner, may_write, cwd_changed, remote, known):
                 return "a command substitution: not checked"
@@ -374,7 +405,7 @@ def _read(name, args):
         return _sed(args)
     if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
         return "tail -f does not end"
-    if name == "file" and any(a == "--compile" or re.match(r"-[a-zA-Z]*C", a) for a in args):
+    if name == "file" and any((len(a) > 3 and "--compile".startswith(a)) or re.match(r"-[a-zA-Z]*C", a) for a in args):
         return "file -C writes a magic file"
     if name == "printf" and any(a.startswith("-v") for a in args):
         return "printf -v sets a shell variable"
