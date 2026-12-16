@@ -725,13 +725,19 @@ def _claude_stop(job):
 
 def cmd_archive(a):
     """The plan to archive a finished WORK session: /exit, then the clean merged worktree and branch of it go."""
-    target = {d.get("sessionId"): d for d in live_entries()}.get(a.session)
+    live = {d.get("sessionId"): d for d in live_entries()}
+    try:  # a short id works, as on the board
+        a.session = board.resolve(live, a.session)
+        a.caller = board.resolve(live, a.caller) if a.caller else a.caller
+    except board.BoardError as e:
+        return _err(str(e), 2)
+    target = live.get(a.session)
     name = (target or {}).get("name") or ""
-    hand_off = (a.verify or a.caller or target is None or is_watchdog(base_title(name)) or "watchdog" in name.lower()
+    hand_off = (a.verify or a.caller or target is None or is_watchdog(base_title(name))  # the strict matcher only
                 or not name.strip() or name.lower().startswith(("deprecated ", "moved to"))
                 or bool(recorded_successors(a.session)))
     if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
-        return cmd_retire(a)  # a loose watchdog-like title is refused there, never archived as a work session
+        return cmd_retire(a)
     state = archive.git_state(target.get("cwd"))
     why = archive.refusals(state)
     if state and state["linked"]:  # another live session in the same worktree would lose its folder

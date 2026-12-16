@@ -12,6 +12,12 @@ NEEDED_TO_RETIRE = frozenset({"find_pane", "send", "rename"})
 IDLE = (None, "idle", "shell")  # session statuses that take input ("shell": a background shell runs)
 # /exit with background tasks: "1 Exit and stop tasks / 2 Move to background and exit / 3 Stay" (seen 2026-11-27)
 BACKGROUND_MENU = "Background work is running"
+ARCHIVED = "archived-"
+
+
+def archived_label(label):
+    """The label of an archived window: archived-<label>; a label that already starts so stays as it is."""
+    return label if label.startswith(ARCHIVED) else ARCHIVED + label
 
 
 def start(launcher, plan, name, wait_name, timeout=60, out=None, err=None, match=None):
@@ -21,7 +27,7 @@ def start(launcher, plan, name, wait_name, timeout=60, out=None, err=None, match
     out, err = out or sys.stdout, err or sys.stderr
     if match is not None and "find_ended" in launcher.caps:
         for pane in launcher.find_ended(plan, match):
-            launcher.rename_window(pane, f"archived-{pane.label}")
+            launcher.rename_window(pane, archived_label(pane.label))
             print(f"archived the ended window {pane.label!r} ({pane.window})", file=out)
     started = launcher.start(plan)
     if "start" not in launcher.caps:
@@ -172,7 +178,7 @@ def retire(launcher, plan, yes, verified, alive, sleep=time.sleep, verify_tries=
         if len(plan["type"]) > 1:
             print(f"  type `/rename {plan['new_name']}`, Enter   (then check the new name)", file=out)
         print(f"  type `/exit`, Enter   (then wait for pid {pid} to end)", file=out)
-        print(f"  rename the window to {'archived-' + pane.label!r}", file=out)
+        print(f"  rename the window to {archived_label(pane.label)!r}", file=out)
         return 0
     if blocked:
         print(f"watchdog.py: pane {pane.block}: {blocked}: nothing typed; run retire again when it is free", file=err)
@@ -219,6 +225,6 @@ def retire(launcher, plan, yes, verified, alive, sleep=time.sleep, verify_tries=
             print(f"watchdog.py: pid {pid} did not exit: window not renamed", file=err)
             return 8
         sleep(1)
-    launcher.rename_window(pane, f"archived-{pane.label}")
-    print(f"retired {plan['new_name']} (pid {pid}); window {pane.window} is now {'archived-' + pane.label!r}", file=out)
+    launcher.rename_window(pane, archived_label(pane.label))
+    print(f"retired {plan['new_name']} (pid {pid}); window {pane.window} is now {archived_label(pane.label)!r}", file=out)
     return 0

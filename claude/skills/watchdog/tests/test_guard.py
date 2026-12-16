@@ -333,6 +333,13 @@ class TestBash(Watchdog):
             "dqueue add --title 'a > b' | cat",
         ], lambda r, c: self.assertPass(r, c))
 
+    def test_the_archive_commands_of_2026_12_15_pass(self):  # defect 2: refused in the watchdog session
+        self.table([
+            "cat > .claude/docs/prompts/archive-double-prefix-prompt-20261215.md <<'EOF'\nbody\nEOF",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex --yes",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex",
+        ], lambda r, c: self.assertPass(r, c))
+
     def test_bypasses_found_by_the_verifier_are_refused(self):  # the independent verify of 2026-12-15
         self.table([
             "git remote -v add o http://x/y", "git remote -v set-url o u", "gh api x -XDELETE", "gh api --method=POST x",
