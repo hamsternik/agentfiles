@@ -206,6 +206,26 @@ class TestFlow(ArchiveBase):
         noted = json.loads(board.path(self.main).read_text())
         self.assertEqual(noted["sessions"][WORK_ID]["state"], "done")
 
+    def test_the_work_path_checks_that_the_pane_runs_the_session(self):  # Bug 2 of the retire fix, 2026-12-14
+        self.worktree()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        seen = {}
+
+        def fake_retire(launcher, plan, yes, **kw):
+            seen["entry"] = kw.get("entry")
+            seen["pid"] = plan["pid"]
+            return 11  # stop before the git side
+
+        stub = self.bin / "rex"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        with mock.patch.object(launchers.steps, "retire", fake_retire), \
+                mock.patch("launchers.get", return_value=mock.Mock(restore_label=lambda *_: None)), \
+                mock.patch.dict(os.environ, {**self.env, "WATCHDOG_NOW": "2026-12-15T10:00:00Z"}):
+            wd.main(["archive", "--session", WORK_ID, "--project-dir", str(self.main), "--frontend", "rex", "--yes"])
+            self.assertIsNotNone(seen.get("entry"), "the work path must pass entry= (the check before each typed line)")
+            self.assertEqual(seen["entry"](seen["pid"])["sessionId"], WORK_ID)
+
     def test_a_busy_session_keeps_everything(self):
         self.worktree()
         self.entry(WORK_ID, "fix x #cccccccc", self.wt)

@@ -264,6 +264,25 @@ class Rex:
                                         block=b["block_id"])
         return None
 
+    def find_windows(self, match):
+        """(Pane, pids) for each window whose label match(label) accepts, in the sessions of find_pane. A window
+        with a block whose process cannot be read is left out (never renamed)."""
+        sessions = self._sessions()
+        found = []
+        for session in (self.session and self._matching(sessions)) or sessions:
+            for w in json.loads(self.run(["window", "ls", "-s", session, "--json"]) or "{}").get("windows", []):
+                if not match(w.get("label", "")):
+                    continue
+                blocks = [b["block_id"] for layer in w.get("layers", []) for b in layer.get("blocks", [])]
+                try:
+                    pids = set().union(*(self._pids(self._process(session, b)) for b in blocks))
+                except (AttributeError, KeyError, TypeError, ValueError, RexError):
+                    continue
+                if blocks:
+                    found.append((Pane(session=session, window=w["window_id"], label=w.get("label", ""),
+                                       block=blocks[0]), pids))
+        return found
+
     def send_text(self, pane, text):
         self.run(["send", "-s", pane.session, "-b", pane.block, text])
 
