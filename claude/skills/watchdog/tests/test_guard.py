@@ -578,6 +578,13 @@ class TestReadOnlyGaps(Watchdog):
                      "echo \"$(c\\\nase x in x) echo '\"' ;; esac)\"; rm x; echo \\'", "file --compil -m x")
         self.passes("watchdog.py status \\\n --title x", "awk \"{print \\$1}\" f")
 
+    def test_bypasses_of_the_third_verify(self):
+        self.refused("awk \"BEGIN{sys\\\ntem(\\\"rm x\\\")}\"", "awk \"BEGIN{\\\"rm x\\\" | get\\\nline}\"",
+                     "awk \"{pri\\\nnt > \\\"o\\\"}\" f", "find . \"-del\\\nete\"", "gh api x -\\\nXPOST",
+                     "file -\\\nC -m x", "P='system(\"rm x\")'; bash -c \"awk 'BEGIN{$P}'\"",
+                     "P='system(\"rm x\")'; ssh h \"awk 'BEGIN{$P}'\"")
+        self.passes("ssh h \"echo $HOME\"", "ssh h \"ps aux | awk '{print}'\"", "bash -c 'awk \"{print}\" f'")
+
     def test_an_error_inside_the_guard_refuses(self):
         self.assertRefused(self.guard(self.bash("echo " + "$(" * 3000 + "ls" + ")" * 3000)))
 

@@ -175,7 +175,9 @@ def _parse(text):
 
     while i < n:
         c = text[i]
-        if c == "\\" and i + 1 < n:
+        if c == "\\" and text.startswith("\n", i + 1):  # the shell joins the two lines
+            i += 2
+        elif c == "\\" and i + 1 < n:
             add(text[i + 1], text[i:i + 2])
             i += 2
         elif c == "'":
@@ -188,6 +190,9 @@ def _parse(text):
             j, buf = i + 1, ""
             while j < n and text[j] != '"':
                 if text[j] == "\\" and j + 1 < n:
+                    if text[j + 1] == "\n":
+                        j += 2
+                        continue
                     buf, j = buf + text[j + 1], j + 2
                     continue
                 if text[j] == "`" or text.startswith("$(", j):
@@ -560,6 +565,11 @@ def _first_arg_in(allowed, label, deny=()):
     return handler
 
 
+def _expands_into_awk(words):
+    """The local shell expands a variable into the command string before awk reads its program."""
+    return any("awk" in w and not w.literal for w in words)
+
+
 def _ssh(args, may_write):
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -574,6 +584,8 @@ def _ssh(args, may_write):
     if i >= len(args) or "$" in args[i] or args[i].startswith("-"):
         return "ssh host is not known"
     remote = " ".join(args[i + 1:])
+    if _expands_into_awk(args[i + 1:]):
+        return "a local expansion goes into an awk program"
     if not remote.strip():
         return "ssh without a remote command is a shell"
     return check(remote, lambda _p: False, remote=True)  # the other machine is read-only (rule 9)
@@ -581,6 +593,8 @@ def _ssh(args, may_write):
 
 def _shell(args, may_write):
     if len(args) >= 2 and args[0] == "-c":
+        if _expands_into_awk(args[1:2]):
+            return "a local expansion goes into an awk program"
         return check(args[1], may_write)
     return "a shell runs only with -c '<command>'"
 
