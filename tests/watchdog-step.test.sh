@@ -40,7 +40,7 @@ work_projects() {  # three work projects ($p1, $p2 with settings, $foreign) and 
   cp "$p2/$local_settings" "$tmp/p2.original"
 }
 guards() {  # guards <settings file>: the number of guard hooks in it
-  /usr/bin/jq '[.hooks.PreToolUse[]? | select(.matcher == "Edit|Write|NotebookEdit") | .hooks[]
+  /usr/bin/jq '[.hooks.PreToolUse[]? | select(.matcher == "Edit|Write|NotebookEdit|Bash") | .hooks[]
     | select(.command | test("watchdog\\.py.* guard"))] | length' "$1" 2>/dev/null || echo 0
 }
 has_guard() { [[ "$(guards "$1/$local_settings")" == "$2" ]]; }

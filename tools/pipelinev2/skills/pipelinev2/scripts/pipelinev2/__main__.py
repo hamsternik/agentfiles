@@ -6,7 +6,11 @@
     pipelinev2 suite  <slug> -- <cmd...>                     # a suite that must pass on the branch (repeatable)
     pipelinev2 verify <slug> --verifier <who> --scenario <text>   # run by an independent verifier, writes the verdict
     pipelinev2 merge  <slug> [--message M]                  # only with a pass verdict for the current branch and main
+    pipelinev2 pr     <slug> [--message M]                  # same checks, then push the branch + gh pr create; main untouched
     pipelinev2 status [<slug>] [--json]
+
+`merge` is the finish of a project that does not say otherwise. A project with `pipelinev2_finish: pr` in its
+`.agent/project.yaml` (pull request for every change) finishes with `pr`: `merge` then does `pr`.
 
 `--file P`: a file of the branch (a new test) that the repro needs; verify copies it into the main checkout.
 Commands run in clean detached checkouts (never in the shared checkout); `{root}` in a command is that checkout.
@@ -125,20 +129,13 @@ def checkout(repo, slug, name, sha):
     return path
 
 
-def cmd_verify(repo, a):
-    s = repo.state(a.slug)
-    if not s["repro"]:
-        raise Refused(f"no repro recorded for {a.slug}: run repro first")
-    if a.verifier.strip() == s["builder"].strip():
-        raise Refused(f"the verifier must be independent of the builder ({s['builder']})")
-    wt = Path(s["worktree"])
-    if wt.exists() and git(wt, "status", "--porcelain"):
-        raise Refused(f"{wt} has uncommitted changes: commit them first (the verdict covers commits only)")
-    main_sha, branch_sha = repo.sha("main"), repo.sha(s["branch"])
-    d = repo.dir(a.slug)
+def run_checks(repo, s, slug, main_sha, branch_sha):
+    """The checks of a verdict: the repro must FAIL on main and PASS on the branch, every suite must pass on the
+    branch. Clean detached checkouts; the repro files of the branch are copied into the main checkout."""
+    d = repo.dir(slug)
     reasons = []
-    main_co = checkout(repo, a.slug, "run-main", main_sha)
-    branch_co = checkout(repo, a.slug, "run-branch", branch_sha)
+    main_co = checkout(repo, slug, "run-main", main_sha)
+    branch_co = checkout(repo, slug, "run-branch", branch_sha)
     try:
         for f in s["repro"]["files"]:
             blob = subprocess.run(["git", "show", f"{branch_sha}:{f}"], cwd=str(repo.root),
@@ -160,6 +157,21 @@ def cmd_verify(repo, a):
     finally:
         for co in (main_co, branch_co):
             git(repo.root, "worktree", "remove", "--force", str(co), check=False)
+    return reasons, main_exit, branch_exit, suites
+
+
+def cmd_verify(repo, a):
+    s = repo.state(a.slug)
+    if not s["repro"]:
+        raise Refused(f"no repro recorded for {a.slug}: run repro first")
+    if a.verifier.strip() == s["builder"].strip():
+        raise Refused(f"the verifier must be independent of the builder ({s['builder']})")
+    wt = Path(s["worktree"])
+    if wt.exists() and git(wt, "status", "--porcelain"):
+        raise Refused(f"{wt} has uncommitted changes: commit them first (the verdict covers commits only)")
+    main_sha, branch_sha = repo.sha("main"), repo.sha(s["branch"])
+    reasons, main_exit, branch_exit, suites = run_checks(repo, s, a.slug, main_sha, branch_sha)
+    d = repo.dir(a.slug)
     v = {"slug": a.slug, "result": "fail" if reasons else "pass", "reasons": reasons, "verifier": a.verifier,
          "verifier_session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "builder": s["builder"],
          "scenario": a.scenario, "main_sha": main_sha, "branch_sha": branch_sha, "time": now(),
@@ -187,11 +199,11 @@ def with_verdict(message, verdict):
     return "\n\n".join(paras + [verdict])
 
 
-def cmd_merge(repo, a):
-    s = repo.state(a.slug)
-    v = repo.load(a.slug, "verdict.json")
+def check_verdict(repo, s, slug, recheck_moved_main=False):
+    """The refusals that merge and pr share: a pass verdict of an independent verifier for this branch and this main."""
+    v = repo.load(slug, "verdict.json")
     if not v:
-        raise Refused(f"no verdict for {a.slug}: an independent verifier runs verify first")
+        raise Refused(f"no verdict for {slug}: an independent verifier runs verify first")
     if v["result"] != "pass":
         raise Refused(f"the verdict is {v['result']}: {'; '.join(v['reasons'])}")
     if v["verifier"].strip() == s["builder"].strip():
@@ -199,7 +211,117 @@ def cmd_merge(repo, a):
     if repo.sha(s["branch"]) != v["branch_sha"]:
         raise Refused(f"{s['branch']} moved after the verdict: verify again")
     if repo.sha("main") != v["main_sha"]:
-        raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+        if not recheck_moved_main:                   # pr: the base must be the verified one
+            raise Refused("main moved after the verdict: rebase or merge main into the branch, then verify again")
+        v = recheck(repo, s, slug, v)                # merge: use cases 34-37
+    return v
+
+
+RECHECKS = 3
+
+
+def changed_files(repo, a, b):
+    """The paths that differ between 2 commits: no rename pairing (a rename lists its old and its new path),
+    NUL-separated (a path with a space or a non-ASCII name stays one path)."""
+    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", a, b], cwd=str(repo.root),
+                         capture_output=True, text=True, check=True).stdout
+    return [x for x in out.split("\0") if x]
+
+
+def recheck(repo, s, slug, v):
+    """Main moved after a pass verdict (use cases 34-37, Nikita 2026-12-15). When the new main commits touch no
+    file of the branch, merge main into the branch and run the checks again (no new verifier run); else refuse.
+    Main that moves again during a re-check is re-checked again, at most RECHECKS times."""
+    fix_files = set(changed_files(repo, v["main_sha"], v["branch_sha"]))
+    wt = Path(s["worktree"])
+    for _ in range(RECHECKS):
+        main_now = repo.sha("main")
+        if main_now == v["main_sha"]:
+            return v
+        new_files = sorted(set(changed_files(repo, v["main_sha"], main_now)))
+        overlap = sorted(set(new_files) & fix_files)
+        if overlap:
+            raise Refused(f"main moved after the verdict and changed files of the branch ({', '.join(overlap)}): "
+                          "merge main into the branch, then an independent verify again")
+        if not wt.exists() or git(wt, "status", "--porcelain"):
+            raise Refused(f"main moved after the verdict; the re-check needs the clean worktree {wt}: verify again")
+        p = git(wt, "merge", "-q", "--no-edit", main_now, check=False)
+        if p.returncode:
+            git(wt, "merge", "--abort", check=False)
+            raise Refused(f"main moved after the verdict and does not merge into the branch: verify again")
+        branch_now = repo.sha(s["branch"])
+        print(f"re-check {slug}: main moved to {main_now[:7]} ({len(new_files)} files, none of the branch); "
+              f"the checks run again on {branch_now[:7]}")
+        reasons, main_exit, branch_exit, suites = run_checks(repo, s, slug, main_now, branch_now)
+        rc = {"time": now(), "main_sha": main_now, "branch_sha": branch_now, "files": new_files,
+              "main_exit": main_exit, "branch_exit": branch_exit, "suites": [x["exit"] for x in suites]}
+        v = dict(v, main_sha=main_now, branch_sha=branch_now, rechecks=v.get("rechecks", []) + [rc])
+        if reasons:
+            v.update(result="fail", reasons=[f"re-check after main {main_now[:7]}: {r}" for r in reasons])
+            repo.save(slug, v, "verdict.json")
+            raise Refused("the re-check failed: " + "; ".join(v["reasons"]))
+        repo.save(slug, v, "verdict.json")
+    if repo.sha("main") != v["main_sha"]:
+        raise Refused(f"main moved during {RECHECKS} re-checks: merge again later")
+    return v
+
+
+def finish_mode(repo):
+    """`pipelinev2_finish: pr|merge` in .agent/project.yaml (the file of the repo folder, else the one on main).
+    No file or no key: merge."""
+    p = repo.root / ".agent" / "project.yaml"
+    if p.exists():
+        text = p.read_text()
+    else:
+        q = git(repo.root, "show", "main:.agent/project.yaml", check=False)
+        text = q.stdout if q.returncode == 0 else ""
+    m = re.search(r"^pipelinev2_finish:\s*[\"']?([A-Za-z-]+)[\"']?\s*(#.*)?$", text, re.M)
+    mode = m.group(1).lower() if m else "merge"
+    if mode not in ("merge", "pr"):
+        raise Refused(f"pipelinev2_finish: '{mode}' in .agent/project.yaml: use merge or pr")
+    return mode
+
+
+def cmd_pr(repo, a):
+    s = repo.state(a.slug)
+    v = check_verdict(repo, s, a.slug)
+    up = git(repo.root, "rev-parse", "--abbrev-ref", "main@{upstream}", check=False)
+    remote = up.stdout.strip().split("/", 1)[0] if up.returncode == 0 and up.stdout.strip() else "origin"
+    p = git(repo.root, "push", "-q", "-u", remote, s["branch"], check=False)
+    if p.returncode:
+        print(f"pipelinev2: PUSH FAILED: {p.stderr.strip()}", file=sys.stderr)
+        return 1
+    verdict = (f"pipelinev2 verdict: pass by {v['verifier']} at {v['time']}; repro main exit {v['repro']['main_exit']},"
+               f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
+    body = f"{a.message or v['scenario']}\n\n{verdict}\n"
+    title = a.message.splitlines()[0] if a.message else f"{a.slug}: {v['scenario']}"[:120]
+    try:
+        g = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", s["branch"], "--title", title,
+                            "--body", body], cwd=str(repo.root), capture_output=True, text=True)
+    except FileNotFoundError:
+        print("pipelinev2: gh is not installed (branch pushed, worktree kept): install gh, then run pr again",
+              file=sys.stderr)
+        return 1
+    if g.returncode:
+        print(f"pipelinev2: gh pr create failed (branch pushed, worktree kept): "
+              f"{g.stderr.strip() or g.stdout.strip()}", file=sys.stderr)
+        return 1
+    url = g.stdout.strip().splitlines()[-1] if g.stdout.strip() else ""
+    wt = Path(s["worktree"])
+    removed = "kept"
+    if wt.exists() and git(repo.root, "worktree", "remove", str(wt), check=False).returncode == 0:
+        removed = "removed"                          # the branch stays: the PR needs it
+    s.update({"pr": url, "pr_at": now()})
+    repo.save(a.slug, s)
+    print(f"pr {a.slug}: {url} · branch {s['branch']} pushed to {remote} · main untouched · worktree {removed}")
+    return 0
+
+
+def cmd_merge(repo, a):
+    s = repo.state(a.slug)
+    if finish_mode(repo) == "pr":
+        return cmd_pr(repo, a)
+    v = check_verdict(repo, s, a.slug, recheck_moved_main=True)
     temp = None
     mc = repo.main_checkout
     if mc is None:                                   # no checkout on main: merge in a temporary one, then remove it
@@ -227,6 +349,8 @@ def merge_in(repo, a, s, v, mc):
     verdict = (f"pipelinev2 verdict: pass by {v['verifier']} at {v['time']}; repro main exit {v['repro']['main_exit']},"
                f" branch exit 0; suites {len(v['suites'])}/{len(v['suites'])} pass.")
     msg = with_verdict(a.message or f"Merge {s['branch']}: {v['scenario']}", verdict)
+    if repo.sha("main") != v["main_sha"] or repo.sha(s["branch"]) != v["branch_sha"]:
+        raise Refused("main or the branch moved during the merge step: merge again")
     p = git(mc, "merge", "--no-ff", "-q", s["branch"], "-m", msg, check=False)
     if p.returncode:
         git(mc, "merge", "--abort", check=False)
@@ -276,13 +400,14 @@ def main(argv=None):
     p = sub.add_parser("verify"); p.add_argument("slug"); p.add_argument("--verifier", required=True)
     p.add_argument("--scenario", required=True)
     p = sub.add_parser("merge"); p.add_argument("slug"); p.add_argument("--message")
+    p = sub.add_parser("pr"); p.add_argument("slug"); p.add_argument("--message")
     p = sub.add_parser("status"); p.add_argument("slug", nargs="?"); p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     a.cmd = cmd
     try:
         repo = Repo(Path.cwd())
         return {"start": cmd_start, "repro": cmd_repro, "suite": cmd_suite, "verify": cmd_verify,
-                "merge": cmd_merge, "status": cmd_status}[a.command](repo, a) or 0
+                "merge": cmd_merge, "pr": cmd_pr, "status": cmd_status}[a.command](repo, a) or 0
     except Refused as e:
         print(f"pipelinev2: refused: {e}", file=sys.stderr)
         return 2

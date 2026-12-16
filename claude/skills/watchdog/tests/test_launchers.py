@@ -558,6 +558,32 @@ class TestSteps(Base):
         self.assertEqual(order, [("send", f"/rename deprecated {T} #aaaaaaaa"), ("verified",), ("send", "/exit"),
                                  ("alive",), ("rename", f"archived-{LABEL}")])
 
+    HAND = "archived-agentfiles: watchdog question row hook #39f9edea"  # defect of 2026-12-15: it became archived-archived-
+
+    def test_retire_keeps_a_label_that_is_already_archived(self):
+        fake = FakeLauncher()
+        fake.pane = launchers().Pane(session="proj", window="window:2", label=self.HAND, block="block:2")
+        code, out = self.retire(fake)
+        self.assertEqual(code, 0)
+        self.assertEqual([e for e in fake.events if e[0] == "rename"], [("rename", self.HAND)])
+        self.assertNotIn("archived-archived-", out)
+
+    def test_retire_dry_run_names_the_kept_label(self):
+        fake = FakeLauncher()
+        fake.pane = launchers().Pane(session="proj", window="window:2", label=self.HAND, block="block:2")
+        code, out = self.retire(fake, yes=False)
+        self.assertEqual(code, 0)
+        self.assertNotIn("archived-archived-", out)
+
+    def test_restore_keeps_an_ended_window_that_is_already_archived(self):
+        fake = FakeLauncher(windows=[(self.HAND, True)])
+        import io
+        p = plan(argv=("claude", "--resume", OLD_ID, "-n", f"{T} #aaaaaaaa", "the prompt"))
+        p["title"] = f"{T} #aaaaaaaa"
+        steps().start(fake, p, p["title"], wait_name=lambda n, t: True, timeout=1, out=io.StringIO(),
+                      match=lambda label: True)
+        self.assertEqual([e for e in fake.events if e[0] == "rename"], [("rename", self.HAND)])
+
     def test_rename_not_seen_exit_7(self):  # 16
         fake = FakeLauncher()
         code, _ = self.retire(fake, verified=lambda: False)

@@ -230,7 +230,7 @@ class TestWorkHandoff(Base):
         r = self.cli("handoff", "--title", WORK, "--handoff-file", "h.md", "--project-dir", PROJECT, "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         new = json.loads(r.stdout)["new"]
-        for part in ("Read h.md first", f"ready --session {new['session']}", f"retire --session {OLD_ID}"):
+        for part in ("Read h.md first", f"ready --session {new['session']}", f"archive --session {OLD_ID}"):
             self.assertIn(part, new["argv"][-1])
 
 

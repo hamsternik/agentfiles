@@ -357,7 +357,7 @@ class TestHandoff(Base):
         self.assertNotEqual(new["session"], OLD_ID)
         self.assertEqual(new["argv"][3:5], ["--model", "claude-sonnet-5-5"])
         prompt = new["argv"][-1]
-        for part in ("docs/local/h.md", OLD_ID, f"ready --session {new['session']}", "retire --session " + OLD_ID):
+        for part in ("docs/local/h.md", OLD_ID, f"ready --session {new['session']}", "archive --session " + OLD_ID):
             self.assertIn(part, prompt)
 
     def test_two_live_without_session_exit_3(self):  # 15b
@@ -377,7 +377,7 @@ class TestHandoff(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         d = json.loads(r.stdout)
         self.assertEqual((d["old"]["session"], d["old"]["pid"]), (NEW_ID, pid))
-        self.assertIn(f"retire --session {NEW_ID}", d["new"]["argv"][-1])
+        self.assertIn(f"archive --session {NEW_ID}", d["new"]["argv"][-1])
 
     def test_no_live_session_exit_1(self):
         self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z")
@@ -439,12 +439,13 @@ class TestReadyRetire(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("title", r.stderr)
 
-    def test_loose_title_is_not_a_watchdog_title(self):  # owner 2026-12-11: one strict matcher
-        for name in ("proj: watchdog hand-off at 50 % #aaaaaaaa", "x-watchdog #aaaaaaaa"):
+    def test_loose_title_is_not_a_watchdog_title(self):  # owner 2026-12-11: one strict matcher; archive: a work session
+        for name in ("proj: watchdog hand-off at 50 % #aaaaaaaa", "x-watchdog #aaaaaaaa",
+                     "agentfiles: watchdog bash guard #aaaaaaaa"):
             self.live(OLD_ID, name)
             r = self.retire()
-            self.assertEqual(r.returncode, 2, name)
-            self.assertIn("not a watchdog title", r.stderr)
+            self.assertEqual(r.returncode, 0, f"{name}: {r.stderr}")
+            self.assertEqual(json.loads(r.stdout)["type"], ["/exit"], name)  # no /rename: not the hand-off
             for f in self.sessions.glob("*.json"):
                 f.unlink()
 
@@ -499,7 +500,7 @@ class TestHelp(Base):
         for args in (["help"], []):
             r = self.cli(*args)
             self.assertEqual(r.returncode, 0, r.stderr)
-            for sub in ("status", "restore", "start", "handoff", "ready", "retire", "help"):
+            for sub in ("status", "restore", "start", "handoff", "ready", "archive", "help"):
                 self.assertRegex(r.stdout, rf"(?m)^\s*{sub}\b.+", sub)
 
 
@@ -601,7 +602,7 @@ class TestContract(Base):
         d = json.loads(self.cli("handoff", "--title", T, "--handoff-file", "h.md", "--project-dir", PROJECT,
                                 "--json").stdout)
         prompt, sid = d["new"]["argv"][-1], d["new"]["session"]
-        self.assertIn(f"watchdog.py retire --session {OLD_ID} --caller {sid} --frontend terminal", prompt)
+        self.assertIn(f"watchdog.py archive --session {OLD_ID} --caller {sid} --frontend terminal", prompt)
         self.assertNotIn("rex-watchdog.sh", prompt)
 
 

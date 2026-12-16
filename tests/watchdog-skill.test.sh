@@ -28,7 +28,7 @@ check "watchdog.py is executable"               [ -x "$skill/scripts/watchdog.py
 # shellcheck disable=SC2016  # literal text in SKILL.md, not expanded
 check "SKILL.md sets W"                         holds "$skill/SKILL.md" 'W=~/.claude/skills/watchdog/scripts/watchdog.py'
 # shellcheck disable=SC2016
-for cmd in '$W init' '$W public' '$W start' '$W status' '$W handoff' '$W ready' '$W retire' '$W restore' '$W whatsup' \
+for cmd in '$W init' '$W public' '$W start' '$W status' '$W handoff' '$W ready' '$W archive' '$W restore' '$W whatsup' \
   '$W guard' '$W help' 'dqueue add --title' 'dqueue list' 'dqueue decide' 'dqueue default' 'dqueue close' 'dqueue ref'; do
   check "SKILL.md names $cmd"                   holds "$skill/SKILL.md" "$cmd"
 done

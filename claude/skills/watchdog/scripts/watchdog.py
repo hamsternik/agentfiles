@@ -31,6 +31,7 @@ _HERE = Path(__file__).resolve().parent  # the real folder in the clone (the ski
 sys.path.insert(0, str(_HERE))
 sys.path.insert(1, str(_HERE.parent.parent / "handoff-session-context" / "scripts"))  # context.py stays there
 import context  # noqa: E402
+import archive  # noqa: E402
 import board  # noqa: E402
 import guard  # noqa: E402
 import stophook  # noqa: E402
@@ -56,14 +57,22 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            found by its id, whatever its title; without it, by T. An old watchdog title as T gives the successor the
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
   ready    --session ID
-           mark a successor ready (only then may the old session be retired)
-  retire   --session ID [--caller ID] [--verify] [FRONT-END] [--yes]
-           check that the old session may be retired; print what to type; --verify: is it retired?
-           Retired: a session of any title by its recorded successor (--caller); with no record, a watchdog title
-           whose successor has the same title (or its new form). The successor must be ready.
-           with --frontend rex: a dry run; --yes types /rename and /exit, then renames the window archived-<label>.
+           mark a successor ready (only then may the old session be archived)
+  archive  --session ID [--caller ID] [--verify] [FRONT-END] [--yes]      (`retire` is its alias)
+           archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
+           its branch is not merged into origin/main, or another live session shares the worktree (no --force);
+           --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
+           worktree and branch, notes the session done on the board. A WATCHDOG session (its successor is ready):
+           the hand-off. Archived: a session of any title by its recorded successor (--caller); with no record, a
+           watchdog title whose successor has the same title (or its new form). The successor must be ready.
+           --verify: is it archived?
+           with --frontend rex: a dry run; --yes types /rename (watchdog only) and /exit, then renames the window.
            It types only when the session is idle and its input box is empty, and presses Enter only when the box
-           holds exactly the command; else it stops (exit 11). Run it again after a partial retire.
+           holds exactly the command; else it stops (exit 11). Run it again after a partial archive.
+           It types only into a pane that runs the session: a sessions file with a parkedJobId (the conversation
+           moved to a background job) or a pane that now runs another session id: nothing typed (exit 12).
+           A background session (`claude --bg`): no /rename (claude cannot rename it); its own Rex window (the label
+           of restore, no other live session in it) is renamed archived-<label>, then `claude stop <short id>`.
   init     [--local]
            the project part from the template (never overwrites); --local: git-exclude it.
            The decision queue is not a watchdog file: the dqueue CLI (skill dqueue, `dqueue init`)
@@ -83,17 +92,17 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            NotebookEdit pass only on the project memory, the project part, *handoff* files and
            *-prompt-*.md; exit 2 = refused. A sub-agent and every other session pass, also after an error.
            --install: add the hook to the settings file F once (backup first); an older guard command is replaced;
-           it adds the Stop hook of stop-hook too
-  stop-hook the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
+           it adds the Stop hook of dqueue record too and replaces the older command stop-hook
+  dqueue record  the Stop hook (its JSON on stdin): in a session with a watchdog title, a turn that ends with a decision
            question and made no `dqueue add|decide|default` call and no SendMessage is blocked once (rule 3);
            a second stop of the turn (stop_hook_active) and every error pass
   help     this text
 
 FRONT-END: --frontend terminal|rex|desktop [--rex S] [--dry-run].
   --dry-run (or --json) only prints, on every front-end. terminal (the default) runs the claude line in this
-  terminal (restore, start, handoff). It refuses inside a Claude Code session ($CLAUDECODE): use rex or desktop there. retire only prints.
+  terminal (restore, start, handoff). It refuses inside a Claude Code session ($CLAUDECODE): use rex or desktop there. archive only prints.
   desktop prints the start_session arguments (title, cwd, model, prompt) as JSON; it cannot restore or type.
-  rex starts the window (restore, new, handoff) or types into the pane (retire) through Rex, from a Rex pane or a
+  rex starts the window (restore, new, handoff) or types into the pane (archive) through Rex, from a Rex pane or a
   plain terminal. The Rex session is the project's one (made when missing), addressed by its stored session id; its
   label is the folder name of the main repo (in a git worktree not the worktree folder name) and is set back when
   something renamed it. --rex S (label or id) overrides it. claude runs below a small `sh` wrapper, so after /exit
@@ -103,7 +112,7 @@ Common options: --project-dir DIR (default: $CLAUDE_PROJECT_DIR, else the projec
 Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the owner's word, 5 timeout, 6 not yet,
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
   10 the background-work menu and the successor may be its child (nothing chosen), 11 the session is busy or its
-  input box is not empty, 64 usage; a failed rex call: its code.
+  input box is not empty, 12 the pane does not run the session, 13 `claude stop` failed, 64 usage; a failed rex call: its code.
 Env: WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
 """
 
@@ -233,6 +242,19 @@ def live_pid(session, folder=None):
 
 def live_by_session(folder=None):
     return {d.get("sessionId"): d for d in live_entries(folder)}
+
+
+def live_by_pid(pid, folder=None):
+    """The live sessions entry of this pid, read now, or None."""
+    for d in live_entries(folder):
+        if d["pid"] == pid:
+            return d
+    return None
+
+
+def is_background(entry):
+    """True for a `claude --bg` session: kind "bg" in its sessions file ("background" in `claude agents --json`)."""
+    return entry.get("kind") in ("bg", "background") or bool(entry.get("jobId"))
 
 
 # ---- transcripts ---------------------------------------------------------------------------------------------------
@@ -604,7 +626,7 @@ def cmd_handoff(a):
     prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") +
               f". You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
     plan = new_plan(a.title, model, prompt, a.effort, session, successor=True)
-    plan["argv"][-1] += (f" Then retire the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} retire --session "
+    plan["argv"][-1] += (f" Then archive the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} archive --session "
                          f"{old.get('sessionId')} --caller {session} --frontend {a.frontend} (dry run first, then "
                          f"add --yes).")
     data = {"old": {"session": old.get("sessionId"), "pid": old["pid"], "name": old.get("name")}, "new": plan,
@@ -645,6 +667,10 @@ def cmd_retire(a):
         return _err(f"session {a.session} still runs as {target.get('name')!r}", 6)
     if target is None:
         return _err(f"session {a.session} is not running", 2)
+    if target.get("parkedJobId"):  # the sessions file is old: the pane of this pid runs another conversation now
+        return _err(f"session {a.session} moved to the background job {target['parkedJobId']}: pid {target['pid']} "
+                    f"runs another conversation now; nothing typed. Retire the session of that job (claude agents "
+                    f"--json)", 12)
     name = target.get("name") or ""
     renamed = name.startswith("deprecated ")  # a partial retire: only /exit is left
     old_name = name[len("deprecated "):] if renamed else name
@@ -674,13 +700,71 @@ def cmd_retire(a):
     ready = [d for d in succ if (context.cache_dir() / f"{d.get('sessionId')}.ready").exists()]
     if not ready:
         return _err(f"the successor {succ[0].get('name')!r} is not ready: it must run `watchdog.py ready` first", 2)
+    data = {"session": a.session, "pid": target["pid"], "name": name,
+            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid")}
+    if is_background(target):  # no pane to type into, and claude cannot rename a bg session: stop it
+        job = target.get("jobId") or a.session[:8]
+        ids = [a.session] + [m.group(0)[2:] for m in [SUFFIX.search(old_name)] if m]
+        data.update({"background": True, "job": job, "new_name": name, "type": [], "title": title,
+                     "window_ids": sorted(set(i[:8] for i in ids))})
+        _out(a, data, f"retire {name} (pid {target['pid']}): a background session: run `claude stop {job}`")
+        return 0
     new_name = name if renamed else f"deprecated {name or a.session[:8]}"
     lines = ([] if renamed else [f"/rename {new_name}"]) + ["/exit"]
-    data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": new_name,
-            "successor": ready[0].get("sessionId"), "successor_pid": ready[0].get("pid"), "type": lines}
+    data.update({"new_name": new_name, "type": lines})
     steps_text = ", then ".join(f"`{x}`, Enter" for x in lines)
     _out(a, data, f"retire {name} (pid {target['pid']}): type {steps_text}")
     return 0
+
+
+def _claude_stop(job):
+    """`claude stop <short id>` (the full uuid gives "No session matching"); its exit code."""
+    print("+ claude stop " + job, file=sys.stderr)
+    return subprocess.run(["claude", "stop", job]).returncode
+
+
+def cmd_archive(a):
+    """The plan to archive a finished WORK session: /exit, then the clean merged worktree and branch of it go."""
+    live = {d.get("sessionId"): d for d in live_entries()}
+    try:  # a short id works, as on the board
+        a.session = board.resolve(live, a.session)
+        a.caller = board.resolve(live, a.caller) if a.caller else a.caller
+    except board.BoardError as e:
+        return _err(str(e), 2)
+    target = live.get(a.session)
+    name = (target or {}).get("name") or ""
+    hand_off = (a.verify or a.caller or target is None or is_watchdog(base_title(name))  # the strict matcher only
+                or not name.strip() or name.lower().startswith(("deprecated ", "moved to"))
+                or bool(recorded_successors(a.session)))
+    if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
+        return cmd_retire(a)
+    state = archive.git_state(target.get("cwd"))
+    why = archive.refusals(state)
+    if state and state["linked"]:  # another live session in the same worktree would lose its folder
+        for d in live_entries():
+            cwd = Path(d.get("cwd") or "").resolve()
+            if d.get("sessionId") != a.session and (cwd == Path(state["top"]) or Path(state["top"]) in cwd.parents):
+                why.append(f"session {d.get('sessionId')} ({d.get('name')!r}) also runs in {state['top']}")
+    if why:
+        return _err(f"session {a.session} ({name!r}) is not archived: " + "; ".join(why) + " (ask the owner)", 2)
+    gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
+    data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": name, "type": ["/exit"],
+            "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")}, "_plan": gone}
+    steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone)])
+    data_out = {k: v for k, v in data.items() if k != "_plan"}
+    _out(a, data_out, f"archive {name} (pid {target['pid']}): {steps_text}")
+    a.decision = data
+    return 0
+
+
+def _archive_after(a, plan):
+    """After a good /exit: remove the worktree and the branch, note the session done on the board."""
+    code = archive.apply(plan, sys.stderr)
+    try:
+        board.update(_git_project(a), a.session, _now(), state="done")
+    except (project.ProjectError, board.BoardError) as e:
+        print(f"watchdog.py: the board was not updated: {e}", file=sys.stderr)
+    return code
 
 
 def _git_project(a):
@@ -846,7 +930,7 @@ def cmd_stop_hook(a):
         out = stophook.block(json.loads(sys.stdin.read()), _session_name,
                              lambda d: board.is_work_session(d.get("cwd") or os.getcwd(), d.get("session_id")))
     except Exception as e:  # a hook fails open: an error here must never block a session
-        return _err(f"stop-hook: not checked: {e}", 0)
+        return _err(f"dqueue record: not checked: {e}", 0)
     if out:
         print(out)
     return 0
@@ -894,10 +978,20 @@ def _launch(a):
             return steps.start(launcher, plan, plan["name"], wait_name, wait)
         if a.frontend == "rex" and a.yes:  # a dry run changes nothing
             launcher.restore_label(a.project_dir)
+        if d.get("_plan"):  # a work session: no rename, then the git side
+            code = steps.retire(launcher, d, a.yes, verified=lambda: True, alive=_alive, descends=descends,
+                                status=lambda: live_by_session().get(a.session, {}).get("status"),
+                                verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
+                                exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30), entry=live_by_pid)
+            return _archive_after(a, d["_plan"]) if code == 0 and a.yes else code
         return steps.retire(launcher, d, a.yes, verified=lambda: is_retired(a.session), alive=_alive, descends=descends,
                             status=lambda: live_by_session().get(a.session, {}).get("status"),
                             verify_tries=int(_env_num("WATCHDOG_VERIFY", 10)),
-                            exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30))
+                            exit_wait=_env_num("WATCHDOG_EXIT_WAIT", 30),
+                            entry=live_by_pid, stop=_claude_stop,
+                            sessions=lambda: {e["pid"]: e.get("sessionId") for e in live_entries()},
+                            match=lambda label: any(old_window_label(label, d.get("title", ""), i)
+                                                    for i in d.get("window_ids", [])))
     except RexError as e:
         return _err(str(e), e.code)
 
@@ -947,7 +1041,7 @@ def main(argv=None):
     _frontend(p)
     p = add("ready")
     p.add_argument("--session")
-    p = add("retire")
+    p = add("archive", aliases=["retire"])  # one command: `retire` is the old name of it
     p.add_argument("--session", required=True)
     p.add_argument("--caller")
     p.add_argument("--verify", action="store_true")
@@ -965,14 +1059,17 @@ def main(argv=None):
     p.add_argument("--title")
     p.add_argument("--result")
     p.add_argument("--question")
-    add("stop-hook")
+    p = add("dqueue")
+    p.add_subparsers(dest="dq", required=True).add_parser("record")
     p = add("guard")
     p.add_argument("--install", action="store_true", help="add the hook to --settings once")
     p.add_argument("--settings")
     a = ap.parse_args(argv)
+    if a.cmd == "retire":
+        a.cmd = "archive"
     if a.cmd == "guard":
         return cmd_guard(a)
-    if a.cmd == "stop-hook":
+    if a.cmd == "dqueue":  # the only subcommand: record
         return cmd_stop_hook(a)
     if a.cmd in ("init", "public", "whatsup", "board", "note"):
         try:
@@ -993,7 +1090,7 @@ def main(argv=None):
         return _err("--frontend desktop cannot resume a session: restore with --frontend terminal or rex", 64)
     execs = frontend == "terminal" and a.cmd in STARTS and not (a.json or a.dry_run)
     code = {"status": cmd_status, "restore": cmd_restore, "start": cmd_start, "handoff": cmd_handoff,
-            "ready": cmd_ready, "retire": cmd_retire}[a.cmd](a)
+            "ready": cmd_ready, "archive": cmd_archive}[a.cmd](a)
     if code != 0 or getattr(a, "verify", False) or a.cmd in ("status", "ready") or getattr(a, "dry_run", False):
         return code  # a refusal keeps its own exit code; --dry-run never acts, on any front-end
     if execs and os.environ.get("CLAUDECODE"):  # a refusal only: CLAUDECODE never chooses the front-end

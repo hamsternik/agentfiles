@@ -8,7 +8,7 @@ desktop prints the start_session arguments; rex acts through Rex. Standard libra
 from dataclasses import dataclass
 from typing import Optional, Protocol
 
-CAPS = frozenset({"start", "find_pane", "send", "rename", "find_ended", "capture"})
+CAPS = frozenset({"start", "find_pane", "send", "rename", "find_ended", "find_windows", "capture"})
 NAMES = ("terminal", "rex", "desktop")
 
 
@@ -39,6 +39,9 @@ class Launcher(Protocol):
     def find_ended(self, plan: dict, match) -> list:
         """The windows in the session that plan would start in, whose label match(label) accepts and whose
         processes have all ended (one Pane per window)."""
+
+    def find_windows(self, match) -> list:
+        """(Pane, pids of its blocks) for each window whose label match(label) accepts (cap "find_windows")."""
 
     def send_text(self, pane: Pane, text: str) -> None:
         """Type the text, without Return."""

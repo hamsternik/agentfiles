@@ -175,11 +175,13 @@ class Merge(Repo):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(git(self.root, "rev-parse", "main"), main)
 
-    def test_13_main_commit_after_the_verdict_is_refused(self):
+    def test_13_main_commit_after_the_verdict_on_a_branch_file_is_refused(self):
+        # since use cases 34-37 (Nikita 2026-12-15): only a main commit that touches a file of the branch refuses;
+        # an unrelated one is re-checked by the tool (tests/test_merge_recheck.py)
         self.start_with_fix()
         self.verify()
-        (self.root / "new.py").write_text("N = 1\n")
-        git(self.root, "add", "new.py")
+        (self.root / "test_repro.py").write_text("# main changed the repro file\n")
+        git(self.root, "add", "test_repro.py")
         git(self.root, "commit", "-q", "-m", "main moved")
         main = git(self.root, "rev-parse", "main")
         r = fp(self.root, "merge", "bug")

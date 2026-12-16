@@ -1,4 +1,4 @@
-"""Tests of `watchdog.py stop-hook`, the Stop hook that makes each decision question of a watchdog a dqueue row
+"""Tests of `watchdog.py dqueue record`, the Stop hook that makes each decision question of a watchdog a dqueue row
 (rules.md, rule 3), and of its install by `watchdog.py guard --install`.
 
 The hook reads the Stop JSON on stdin. Block: exit 0, `{"decision": "block", "reason": ...}` on stdout. Pass: exit 0, no
@@ -51,7 +51,7 @@ class StopBase(Base):
     def stop(self, transcript, **extra):
         data = {"session_id": SID, "hook_event_name": "Stop", "cwd": str(self.proj),
                 "transcript_path": str(transcript), **extra}
-        return subprocess.run([sys.executable, str(SCRIPT), "stop-hook"], input=json.dumps(data), text=True,
+        return subprocess.run([sys.executable, str(SCRIPT), "dqueue", "record"], input=json.dumps(data), text=True,
                               capture_output=True, env=self.env(), cwd=self.root)
 
     def assertBlocked(self, r, msg=None):
@@ -71,6 +71,9 @@ class TestDetector(StopBase):
             ("Done.\n\nDo you want the shorter form?", True),
             ("I checked.\n\nDo you approve the plan?", True),
             ("Should I merge the branch now?", True),
+            ("Should the cache be stored in **sqlite** or a **JSON file**?", True),  # found by the e2e eval
+            ("Should we keep the old name?", True),
+            ("Should anything else wait?", False),  # not a decision form: a false negative is fine
             ("Options A and B.\n\nWhich option do you pick?", True),
             ("**Do you accept D-less default?**", True),
             ("> Do you want me to start the sub-agent?", True),
@@ -121,7 +124,7 @@ class TestPass(StopBase):
 
     def test_bad_input_passes(self):
         self.assertPass(self.stop(self.projects / "missing.jsonl"))
-        r = subprocess.run([sys.executable, str(SCRIPT), "stop-hook"], input="{ not json", text=True,
+        r = subprocess.run([sys.executable, str(SCRIPT), "dqueue", "record"], input="{ not json", text=True,
                            capture_output=True, env=self.env(), cwd=self.root)
         self.assertPass(r)
 
@@ -215,8 +218,40 @@ class TestInstallStop(StopBase):
         self.assertEqual(data["hooks"]["Stop"][0], other)
         self.assertEqual(len(self.stops()), 1)
 
+    OLD = 'f="$HOME/.claude/skills/watchdog/scripts/watchdog.py"; [ ! -f "$f" ] || "$f" stop-hook'
+
+    def commands(self):
+        data = json.loads(self.settings.read_text())
+        return [h["command"] for g in data["hooks"]["Stop"] for h in g["hooks"]]
+
+    def old_entry(self):
+        return {"matcher": "*", "hooks": [{"type": "command", "command": self.OLD, "timeout": 10}]}
+
+    def test_the_old_stop_hook_command_is_replaced(self):  # a settings file installed before the rename
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [self.old_entry()]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual(self.commands(), [STOP_COMMAND])
+        self.assertEqual(self.install().stdout.strip(), "present")
+
+    def test_the_old_and_the_new_command_leave_one_entry(self):  # the state after the first install on a rename
+        new = {"matcher": "*", "hooks": [{"type": "command", "command": STOP_COMMAND, "timeout": 10}]}
+        other = {"hooks": [{"type": "command", "command": "other"}]}
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [other, self.old_entry(), new]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual(self.commands(), ["other", STOP_COMMAND])
+        self.assertEqual(len(list(self.settings.parent.glob("settings.local.json.bak-*"))), 1)
+
+    def test_an_old_entry_beside_other_hooks_keeps_them(self):
+        entry = {"matcher": "*", "hooks": [{"type": "command", "command": "other"},
+                                           {"type": "command", "command": self.OLD}]}
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [entry]}}))
+        self.install()
+        self.assertEqual(self.commands(), ["other", STOP_COMMAND])
+
     def test_the_stop_command_runs_through_the_launcher(self):
-        self.assertIn('"$f" stop-hook', STOP_COMMAND)
+        self.assertIn('"$f" dqueue record', STOP_COMMAND)
         self.assertNotIn("python3", STOP_COMMAND)
 
 

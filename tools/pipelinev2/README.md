@@ -22,6 +22,15 @@ tools/pipelinev2/
 `pipelinev2 --help` and the docstring of `pipelinev2/__main__.py`. Exit codes: 0 ok, 1 verdict fail / push fail,
 2 refused.
 
+## Finish mode
+
+`merge` is the default: `--no-ff` merge into main, push main. A project with the line `pipelinev2_finish: pr` in its
+`.agent/project.yaml` (read from the repo folder, else from `main`) finishes with a pull request instead: `merge` calls
+`pipelinev2 pr <slug>`, which makes the same checks (pass verdict, independent verifier, branch and main not moved),
+pushes `fix/<slug>` to the remote of main, runs `gh pr create --base main --head fix/<slug>` (the body carries the
+verdict line), and never touches main. The worktree goes only after the PR exists; the local branch stays. Other values
+of the key are refused. The project's CLAUDE.md names the mode in its push-policy line.
+
 ## State
 
 `<git common dir>/pipelinev2/<slug>/`: `state.json` (builder, branch, repro, suites), `verdict.json`, the logs.
@@ -32,4 +41,4 @@ detached checkouts there (`run-main`, `run-branch`) and removes them; the shared
 
     cd tools/pipelinev2/skills/pipelinev2/scripts && python3 -m unittest discover -s tests
 
-16 use cases on throwaway repos with a bare origin (no network).
+24 use cases (33-40: PR mode, with a stub `gh`) on throwaway repos with a bare origin (no network).

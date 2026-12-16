@@ -25,7 +25,7 @@ from guard import HOOK_COMMAND  # noqa: E402
 
 SID = "0a1b2c3d-1111-2222-3333-444455556666"
 WATCHDOG = "myproj (watchdog) #0a1b2c3d"
-MATCHER = "Edit|Write|NotebookEdit"
+MATCHER = "Edit|Write|NotebookEdit|Bash"
 
 
 class Base(unittest.TestCase):
@@ -274,6 +274,215 @@ class TestFailOpen(Watchdog):
                 self.assertPass(self.guard(self.payload(self.proj / "src/main.py", tool)), tool)
 
 
+# Bash: a watchdog runs read-only and routing commands only (rules.md, rule 1); a compound command passes only when
+# every part passes; when unsure, refuse.
+class TestBash(Watchdog):
+    def bash(self, command, **extra):
+        return {"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.proj),
+                "transcript_path": str(self.projects / context.project_slug(self.proj) / f"{SID}.jsonl"),
+                "tool_input": {"command": command}, **extra}
+
+    def table(self, rows, want):
+        for command in rows:
+            with self.subTest(command=command):
+                want(self.guard(self.bash(command)), command)
+
+    def test_read_only_and_routing_commands_pass(self):
+        self.table([
+            "git status", "git log --oneline -5", "git -C /x diff main...HEAD", "git branch --show-current",
+            "git worktree list", "git stash list", "git remote -v", "git config --get user.name",
+            "ls -la docs", "gls", "cat README.md", "ggrep -n guard claude/skills/watchdog/SKILL.md", "rg guard",
+            "head -5 a.md | gwc -l", "gfind . -name '*.py' | sort | uniq -c", "jq . x.json", "date; pwd",
+            "gsed -n 1,5p a.md", "echo hi 2>&1", "cat a.md > /dev/null", "cd /x && ls", "FOO=1 git status",
+            "gh pr view 3", "gh api repos/x/y/pulls", "dqueue add --title x", "dqueue list",
+            "watchdog.py start --title t --first-prompt p --frontend rex",
+            "~/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex", "watchdog.py whatsup",
+            "rex session rename agentfiles", "rex window list", "rex whoami --json",
+            "ssh slave 'git status'", "ssh -o BatchMode=yes slave 'ls ~/Developer; git log -1'",
+            "ssh slave 'ps aux | ggrep claude'", "af inbox answer I-1 ok",
+            "for f in a b; do cat $f; done", "bash -c 'git status; ls'", "git status && git log -1 | head -3",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_commands_that_change_state_are_refused(self):
+        self.table([
+            "git pull --ff-only", "git commit -m x", "git push", "git checkout main", "git merge x",
+            "git branch -D x", "git branch newbranch", "git stash", "git worktree add ../w", "git config user.name x",
+            "git tag v1", "git remote add o u", "git diff --output=x.patch", "git -c core.pager=x log",
+            "ln -s a b", "rm -rf x", "mv a b", "cp a b", "mkdir d", "chmod +x f", "touch f", "tee f",
+            "brew install x", "make test", "pip install x", "npm install", "./bootstrap.sh", "bash ./bootstrap.sh",
+            "af versions --record x", "af secret set k", "python3 x.py", "sed -i s/a/b/ f", "gsed -i.bak s/a/b/ f",
+            "gfind . -delete", "find . -exec rm {} +", "gh pr merge 3", "gh api -X POST repos/x/y", "xargs rm",
+            "rex run ls", "rex send x", "rex kill x", "watchdog.py init", "guard --install", "pipelinev2 start x",
+            "ssh slave 'git pull'", "ssh slave 'rm -rf x'", "ssh slave 'echo x > f'", "ssh slave", "ssh -L 1:2:3 slave ls",
+            "scp a slave:b", "bash -c 'git pull'", "bash script.sh", "eval ls", "$CMD", "ls $(rm x)", "ls `rm x`",
+            "echo x > notes.md", "echo x >> src/main.py", "cat a | tee f", "echo x > $F",
+            "install_watchdog_skill",
+        ], lambda r, c: self.assertRefused(r, c))
+
+    def test_one_write_part_refuses_the_whole_command(self):
+        self.table(["git status; git pull", "ls && rm x", "git log | tee f", "cat a & mv a b",
+                    "for f in a; do rm $f; done", "ls\nrm x", "git status || git pull --ff-only"],
+                   lambda r, c: self.assertRefused(r, c))
+
+    def test_the_watchdogs_own_files_may_be_written(self):
+        mem = self.memory()
+        self.table([
+            f"cat > .claude/docs/prompts/task-prompt-20261215.md <<'EOF'\nbody with $(rm x) and > y\nEOF",
+            f"cat > {self.proj}/docs/prompts/x-prompt-1.md <<'EOF'\nbody\nEOF",
+            f"echo note >> {mem}/project_x.md", f"printf '%s' a > {self.proj}/s-handoff.md",
+            "dqueue add --title 'a > b' | cat",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_the_archive_commands_of_2026_12_15_pass(self):  # defect 2: refused in the watchdog session
+        self.table([
+            "cat > .claude/docs/prompts/archive-double-prefix-prompt-20261215.md <<'EOF'\nbody\nEOF",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex --yes",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_bypasses_found_by_the_verifier_are_refused(self):  # the independent verify of 2026-12-15
+        self.table([
+            "git remote -v add o http://x/y", "git remote -v set-url o u", "gh api x -XDELETE", "gh api --method=POST x",
+            "gh api x -fa=b", "gh api x --input=f", "gsort -rno out.txt in.txt", "sort --compress-program=sh f",
+            "sed -n 'w sedout.txt' f", "sed 's/a/b/w /tmp/out' f", "sed -e 's/a/b/;w x' f", "sed -n '1e echo hi' f",
+            "sed 's/a/rm x/e' f", "gsed -f script f", "sed --in-place=.bak p f", "echo x <>x", "echo y {fd}>fdvar.txt",
+            "ssh -o ProxyCommand=rm slave ls", "ssh -F /x slave ls", "ssh -L1:2:3 slave ls", "ssh -fN slave ls",
+            "ssh $H ls", "ssh slave ''", "ssh slave 'dqueue add x'", "ssh slave 'watchdog.py start'",
+            "GIT_EXTERNAL_DIFF=rm git diff", "GIT_PAGER=rm git log", "PATH=/tmp/evil ls", "export PATH=/tmp/evil:$PATH",
+            "./ls", "/tmp/x/git status", "git log --ext-diff", "git cat-file --textconv x",
+            "git grep -O sh foo", "af doctor --fix", "date -s x", "tail -f x",
+            "gdate --set=x", "git config --get x --unset", "git config -l --rename-section a b", "rex hosts add x",
+            "cat >a{b,c}-prompt-1.md", "echo x >a?-prompt-1.md", "rex session kill x", "rex window run x", "rex session new", "rex window close",
+        ], lambda r, c: self.assertRefused(r, c))
+
+    def test_safe_forms_still_pass(self):
+        self.table(["gsed -n 1,5p a.md", "sed 's/a/b/g' f", "sed -n '$p' f", "git remote show origin",
+                    "gh api repos/x/y", "ssh -o ConnectTimeout=5 -p 22 slave 'git status'", "/usr/bin/git status",
+                    "$HOME/.claude/skills/watchdog/scripts/watchdog.py status", "~/.local/bin/dqueue list",
+                    "rex window list", "rex session info", "tail -n 5 a.md"], lambda r, c: self.assertPass(r, c))
+
+    def test_routing_tools_called_by_path_pass(self):  # defect of 2026-12-15: the form SKILL.md documents was refused
+        self.table([
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py help",
+            "python3 -I ~/.claude/skills/watchdog/scripts/watchdog.py start --title t --first-prompt p --frontend rex",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py note --session x --state working",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py board --json",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W whatsup",
+            "python3 ~/clone/claude/skills/watchdog/scripts/watchdog.py status", "$HOME/.claude/skills/watchdog/scripts/watchdog.py handoff --frontend rex",
+            "~/clone/tools/dqueue/bin/dqueue list", "$PWD/tools/dqueue/bin/dqueue add --title x",
+            "python3 claude/skills/watchdog/scripts/watchdog.py board", "python3 ./claude/skills/watchdog/scripts/watchdog.py note --state done",
+            "./bin/af inbox add x", "bin/af inbox answer I-1 ok", "tools/dqueue/bin/dqueue list",
+            "cmp a.md b.md", "git fetch", "git fetch origin", "git fetch --all -q", "git fetch origin main", "git branch --list '*question-row*'",
+            "git branch -a", "git branch --contains abc", "git branch --merged main", "git branch", "pipelinev2 status x",
+            "~/.claude/inbox/af inbox add --title x", "$HOME/.claude/inbox/af inbox answer I-1 ok",
+            "~/.claude/inbox/af inbox add x", "A=~/.claude/inbox/af; $A inbox answer I-1 ok", "af inbox add x",
+            "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 -I $W start --title t",
+        ], lambda r, c: self.assertPass(r, c))
+
+    def test_the_path_form_keeps_the_subcommand_rules(self):
+        self.table([
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py init", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py guard --install",
+            "python3 /x/other.py status", "python3 -c 'print(1)'", "python3 -m http.server", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py",
+            "python3 $PWD/claude/skills/watchdog/scripts/watchdog.py status; rm x", "python3 ~/.claude/skills/watchdog/scripts/watchdog.py status > out.txt", "/x/y/notwatchdog.py status",
+            "python3 $(echo /x)/watchdog.py status", "/tmp/bin/af inbox", "/tmp/skills/watchdog/scripts/watchdog.py status",
+            "/tmp/tools/dqueue/bin/dqueue add", "~root/.local/bin/dqueue add", "$PWD/skills/watchdog/scripts/watchdog.py status",
+            "python3 ~/.claude/skills/watchdog/scripts/../../../../tmp/x/watchdog.py status", "/a/../../tmp/x/bin/af inbox",
+            "python3 $PWD/../x/claude/skills/watchdog/scripts/watchdog.py status",
+            "python3 claude/skills/watchdog/scripts/../../../../x/watchdog.py status", "python3 x/claude/skills/watchdog/scripts/watchdog.py status", "/tmp/evil/af inbox add x", "./af inbox add x", "$X/af inbox add x", "~/.claude/inbox/af secret set k", "python3 /tmp/evil/watchdog.py status", "python3 ./watchdog.py status",
+            "python3 watchdog.py status", "./dqueue add x", "/tmp/dqueue add x", "python3 $X/watchdog.py status",
+            "$X/dqueue rm x", "W=/tmp/evil/watchdog.py; python3 $W status", "P=python3; $P /x/watchdog.py status",
+            "true || W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W status",
+            "git fetch origin feat:main", "git fetch origin +main:main", "git fetch /tmp/evil", "git fetch file:///tmp/evil",
+            "git fetch ext::sh", "ssh slave 'git fetch origin main:main'", "git branch new", "git branch -D x",
+            "git branch -m a b", "git branch --list -D x", "pipelinev2 start x", "pipelinev2 merge x", "git fetch --upload-pack=sh origin", "git fetch --exec=x",
+            "ssh slave 'python3 ~/.claude/skills/watchdog/scripts/watchdog.py start'", "./ls", "/tmp/x/git status",
+        ], lambda r, c: self.assertRefused(r, c))
+
+    def test_a_heredoc_with_expansion_into_an_own_file_is_refused(self):
+        self.assertRefused(self.guard(self.bash("cat > a-prompt-1.md <<EOF\n$(rm x)\nEOF")))
+
+    def test_a_redirect_after_cd_needs_an_absolute_path(self):
+        self.assertRefused(self.guard(self.bash("cd /tmp && cat > a-prompt-1.md <<'EOF'\nx\nEOF")))
+
+    def test_the_message_names_the_command_and_the_route(self):
+        r = self.guard(self.bash("git pull --ff-only"))
+        self.assertRefused(r)
+        for part in ("git pull --ff-only", "rule 1", "work session", "sub-agent"):
+            self.assertIn(part, r.stderr)
+
+    def test_a_sub_agent_and_a_work_session_pass(self):
+        self.assertPass(self.guard(self.bash("git pull", agent_id="a1")))
+        self.live("data load #1a2b3c4d")
+        self.assertPass(self.guard(self.bash("git pull")))
+
+    def test_bad_input_passes(self):
+        for data in ({**self.bash("x"), "tool_input": None}, {**self.bash("x"), "tool_input": {}},
+                     {**self.bash("x"), "tool_input": {"command": 5}}):
+            self.assertPass(self.guard(data))
+
+    def test_a_command_that_cannot_be_read_is_refused(self):
+        self.assertRefused(self.guard(self.bash("echo 'open quote")))
+
+
+# The command forms the docs show must pass the guard: a drift here made the watchdog unable to route (2026-12-15).
+REPO = SKILL.parents[2]
+DOCS = ("claude/skills/watchdog/SKILL.md", "claude/skills/watchdog/rules.md", "tools/dqueue/skills/dqueue/SKILL.md")
+NOT_ROUTING = ("init", "public", "guard", "dqueue record", "restore --title")  # forms of work, not of routing: refused
+PLACEHOLDER = {"FRONT-END": "--frontend rex", "D<nn>": "D01", "D<mm>": "D02", "<I-id>": "I-1"}
+W_PATH = "~/.claude/skills/watchdog/scripts/watchdog.py"
+
+
+def doc_forms():
+    import re
+    out = {}
+    for rel in DOCS:
+        for m in re.finditer(r"`([^`\n]+)`", (REPO / rel).read_text(encoding="utf-8")):
+            span = m.group(1).strip().replace("\\|", "|")
+            if not span.startswith(("python3 $W ", "watchdog.py ", "dqueue ", "af inbox ")) or span == "dqueue init":
+                continue
+            form = span.split(" | ")[0]
+            for k, v in PLACEHOLDER.items():
+                form = form.replace(k, v)
+            form = re.sub(r"\[[^\]]*\]", "", form).replace("…", "x").replace("...", "x")
+            form = re.sub(r"<[^>]*>", "x", form)
+            form = re.sub(r"(?<![$\w-])[A-Z]{1,5}\b", "x", form).replace("add|decide|default", "add")
+            form = re.sub(r"\s+", " ", form).strip()
+            out[form] = rel
+    return out
+
+
+class TestDocForms(Watchdog):
+    maxDiff = None
+    bash = TestBash.bash
+    def forms(self):
+        found = doc_forms()
+        self.assertGreater(len(found), 20, "the doc parser found no forms")
+        return found
+
+    def test_every_documented_routing_form_passes_in_each_call_form(self):
+        refused = []
+        for form, rel in self.forms().items():
+            if any(n in form for n in NOT_ROUTING):
+                continue
+            if form.startswith("python3 $W "):
+                rest = form[len("python3 $W "):]
+                calls = [f"python3 {W_PATH} {rest}", f"python3 -I {W_PATH} {rest}", f"python3 $HOME/.claude/skills/watchdog/scripts/watchdog.py {rest}",
+                         f"python3 $PWD/claude/skills/watchdog/scripts/watchdog.py {rest}", f"W={W_PATH}; python3 $W {rest}",
+                         f"watchdog.py {rest}"]
+            elif form.startswith("af "):
+                calls = [form, f"~/.claude/inbox/{form}", f"$HOME/.claude/inbox/{form}", f"A=~/.claude/inbox/af; $A {form[3:]}"]
+            else:
+                calls = [form]
+            for call in calls:
+                if self.guard(self.bash(call)).returncode != 0:
+                    refused.append(f"{rel}: {call}")
+        self.assertEqual(refused, [])
+
+    def test_the_forms_of_work_stay_refused(self):
+        for form in ("init --local", "public", "guard --install --settings F"):
+            self.assertRefused(self.guard(self.bash(f"python3 {W_PATH} {form}")), form)
+
+
 # 19, 20, 24. install into one settings file
 class TestInstall(Base):
     def setUp(self):
@@ -373,6 +582,15 @@ class TestInstall(Base):
         self.assertEqual(json.loads(self.settings.read_text())["hooks"]["PreToolUse"][0], other)
         self.assertEqual(len(self.backups()), 1)
         self.assertEqual((self.install().stdout.strip()), "present")
+
+    def test_a_guard_with_the_old_matcher_gets_bash(self):
+        old = {"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": HOOK_COMMAND, "timeout": 10}]}
+        self.settings.write_text(json.dumps({"hooks": {"PreToolUse": [old]}}))
+        r = self.install()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "updated"), r.stderr)
+        self.assertEqual([h["command"] for h in self.entries()], [HOOK_COMMAND])
+        self.assertEqual(len(json.loads(self.settings.read_text())["hooks"]["PreToolUse"]), 1)
+        self.assertEqual(self.install().stdout.strip(), "present")
 
     def test_a_missing_script_never_blocks(self):  # python3 exits 2 for a missing file, and 2 blocks the tool
         self.live(WATCHDOG)

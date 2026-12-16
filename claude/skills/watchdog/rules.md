@@ -18,7 +18,8 @@ For each input from the owner, pick one route and name it in one line:
 4. **a new work session**: recon, spike, research, pilot, plan, TDD, and any task whose goal can change; also work with
    discussion, the owner's code or its own history (rule 8).
 
-When a follow-up turns an inline answer into work, stop and route the work with the context so far.
+When a follow-up turns an inline answer into work, stop and route the work with the context so far. The guard also
+checks Bash: a watchdog runs read-only and routing commands only; a command that changes state is refused.
 
 Do no work on a task after it has an owner. Work that a running session owns goes to that session.
 
@@ -52,7 +53,7 @@ The watchdog never calls it. To ask the owner, in one step:
    --default "<recommended decision>"`. `dqueue add` reads the file again, takes the next id and writes the `open` row. With no
    Inbox on this machine the row is enough. Never rename or reuse an id; never edit the queue file by hand. A question that must
    never get a default (rule 4) gets `--default "none: <why>"`.
-   A Stop hook (`watchdog.py stop-hook`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer). It does the same for a work session on the board: it needs `dqueue add` or `watchdog.py note --state needs-you`.
+   A Stop hook (`watchdog.py dqueue record`) blocks the end of a turn once when it asks the owner a decision question with no `dqueue add` or hand-off (SendMessage to the queue writer). It does the same for a work session on the board: it needs `dqueue add` or `watchdog.py note --state needs-you`.
 3. The Inbox item reaches the page when the skill `triage-inbox` flushes the outbox.
 4. Set one wake-up for 2 h later: `ScheduleWakeup` (`delaySeconds=7200`) when the tool is in your list, else a one-shot
    `CronCreate`. Its prompt is `dqueue default D<nn>`.
@@ -89,7 +90,7 @@ tasks. Then it hands off (skill `handoff-session-context`: its Stop hook reminds
 measures). There is no upper limit while tasks are active. Also hand off when a new session has tools that this one lacks. First write the state into the
 project part (sessions table, open items, facts only this session knows) and raise its version; then SKILL.md, procedure B. The
 successor finds its id in its first prompt (`ready --session <id>`), writes it into the project memory and the docs, tells the
-live sessions "report here only", and retires the old session (`watchdog.py retire`; archive, never delete).
+live sessions "report here only", and archives the old session (`watchdog.py archive`; archive, never delete).
 
 ## 8. Starting a work session
 
