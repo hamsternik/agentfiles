@@ -112,7 +112,7 @@ def _retire_background(launcher, plan, yes, alive, sleep, exit_wait, out, err, s
             print(f"note: --yes would stop now: {blocked}", file=out)
         print(f"plan (dry run; add --yes to act) for the background session {plan['name']!r} (pid {pid}):", file=out)
         for pane in own:
-            print(f"  rename the window {pane.label!r} ({pane.window}) to {'archived-' + pane.label!r}", file=out)
+            print(f"  rename the window {pane.label!r} ({pane.window}) to {archived_label(pane.label)!r}", file=out)
         for pane in other:
             print(f"  keep the window {pane.label!r} ({pane.window}): another session runs in it", file=out)
         print(f"  run `claude stop {job}`   (then wait for pid {pid} to end)", file=out)
@@ -122,7 +122,7 @@ def _retire_background(launcher, plan, yes, alive, sleep, exit_wait, out, err, s
               f"idle", file=err)
         return 11
     for pane in own:
-        launcher.rename_window(pane, f"archived-{pane.label}")
+        launcher.rename_window(pane, archived_label(pane.label))
     for pane in other:
         print(f"window {pane.label!r} ({pane.window}) not renamed: another session runs in it", file=out)
     code = stop(job)
@@ -139,7 +139,7 @@ def _retire_background(launcher, plan, yes, alive, sleep, exit_wait, out, err, s
             print(f"watchdog.py: `claude stop {job}`: pid {pid} did not exit", file=err)
             return 8
         sleep(1)
-    names = ", ".join(repr("archived-" + p.label) for p in own) or "no window renamed"
+    names = ", ".join(repr(archived_label(p.label)) for p in own) or "no window renamed"
     print(f"retired {plan['name']} (background job {job} stopped, pid {pid}); {names}", file=out)
     return 0
 
