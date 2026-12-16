@@ -19,7 +19,8 @@ For each input from the owner, pick one route and name it in one line:
    discussion, the owner's code or its own history (rule 8).
 
 When a follow-up turns an inline answer into work, stop and route the work with the context so far. The guard also
-checks Bash: a watchdog runs read-only and routing commands only; a command that changes state is refused.
+checks Bash: a watchdog runs read-only and routing commands only; a command that changes state is refused. A watchdog writes its memory and
+its own files with Edit or Write, not with shell redirection.
 
 Do no work on a task after it has an owner. Work that a running session owns goes to that session.
 

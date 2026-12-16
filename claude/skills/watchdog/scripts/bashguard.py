@@ -1,7 +1,7 @@
 """The Bash check of the watchdog guard (rules.md, rule 1): a watchdog runs read-only and routing commands only.
 
 check(command, may_write, cwd_changes=False) gives the reason to refuse, or None to pass. A compound command (`;`, `&&`,
-`||`, `|`, `&`, a new line, `$(...)` is refused, `bash -c '...'`, `ssh host '...'`) passes only when every part passes. When
+`||`, `|`, `&`, a new line, `$(...)`, back ticks, `bash -c '...'`, `ssh host '...'`) passes only when every part passes. When
 unsure, refuse: a refused read costs one message; an allowed write breaks the rule. This is a safety net for a
 cooperating agent, not a sandbox. Standard library only.
 """
@@ -18,7 +18,7 @@ find gfind sed gsed
 # find and sed write only with these arguments
 FIND_WRITE = frozenset("-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls".split())
 GIT_READ = frozenset("""status log diff show rev-parse rev-list ls-files ls-tree ls-remote cat-file blame describe shortlog
-grep for-each-ref merge-base name-rev show-ref diff-tree count-objects whatchanged""".split())
+grep check-ignore for-each-ref merge-base name-rev show-ref diff-tree count-objects whatchanged""".split())
 GIT_LIST_ONLY = {"worktree": {"list"}, "stash": {"list"}, "remote": {"-v", "--verbose", "show"},
                  "config": {"--get", "--get-all", "--list", "-l"}, "tag": {"-l", "--list"},
                  "branch": {"-a", "-r", "-v", "-vv", "-l", "--list", "--show-current", "--all", "--remotes",
@@ -39,6 +39,13 @@ SAFE_SED = (r"(\d+|\$)?(,(\d+|\$))?[pdq]", r"s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gp
 SUBCOMMAND_READ = frozenset("list ls info show rename current get".split())
 GIT_RISKY = ("--ext-diff", "--textconv", "-O", "--open-files-in-pager", "--output")
 SHELLS = frozenset("sh bash zsh".split())
+SUB = "$\0SUB"  # stands in a word for a command substitution; the "$" keeps it unknown for every other check
+# A substitution's output is not known, so it may not be an argument of a command that some argument turns into a write.
+ARGUMENT_WRITES = frozenset("find gfind sed gsed sort gsort uniq guniq awk gawk gh date gdate hostname printf export "
+                            "bash sh zsh ssh python python3 xcrun rtk af".split())
+# git takes a substitution only from these: they print a commit id or a folder
+GIT_ID = re.compile(r"git (-C \S+ )?(merge-base|rev-parse)( (--short|--verify|--show-toplevel|[\w.][\w./^~@-]*))*")
+RTK = frozenset("ls read grep git gh find wc diff".split())  # rtk test, err, summary and proxy run any command
 
 SPLIT = ";&|\n()"
 KEYWORDS = frozenset("if then elif else fi while until do done { } ! time".split())
@@ -50,10 +57,43 @@ class Unsure(Exception):
     """The command text is not safe to read: refuse."""
 
 
+def _substitution(text, i):
+    """(the command inside the `$(` or back tick at i, the index after it). Raises Unsure when the end is not clear."""
+    if text[i] == "`":
+        j = text.find("`", i + 1)
+        if j < 0 or "\\" in text[i:j]:
+            raise Unsure("a command substitution")
+        return text[i + 1:j], j + 1
+    j, depth, quote = i + 2, 1, ""
+    while j < len(text):
+        c = text[j]
+        if c == "\\" and quote != "'":
+            j += 2
+            continue
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif text.startswith("$(", j):
+            j = _substitution(text, j)[1]
+            continue
+        elif quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif (c == "#" and text[j - 1] in " \t\n(;") or text.startswith("<<", j):
+            break  # a comment or a heredoc may hide the closing bracket
+        elif c in "()":
+            depth += 1 if c == "(" else -1
+            if not depth:
+                return text[i + 2:j], j + 1
+        j += 1
+    raise Unsure("a command substitution")
+
+
 def _parse(text):
-    """Split text into segments; a segment is (words, redirects). Quotes are removed from the words. Raises Unsure for
-    `$(`, a back tick, `<(`, a quote that stays open and a heredoc that the shell would expand and run."""
-    segs, words, redirs, heredocs = [], [], [], []
+    """Split text into segments; a segment is (words, redirects, separators before it, substituted commands). Quotes are
+    removed from the words; a substitution becomes SUB. Raises Unsure for `<(`, a quote that stays open and a heredoc
+    that the shell would expand and run."""
+    segs, words, redirs, heredocs, subs, sep = [], [], [], [], [], ""
     cur = raw = None  # the word as it is (quotes removed) and as typed
     waiting = None  # a redirect operator that waits for its target word
     i, n = 0, len(text)
@@ -83,11 +123,12 @@ def _parse(text):
         cur = raw = None
 
     def end_segment():
-        nonlocal words, redirs
+        nonlocal words, redirs, subs, sep
         end_word()
-        if words or redirs:
-            segs.append((words, redirs))
-        words, redirs = [], []
+        if words or redirs or subs:
+            segs.append((words, redirs, sep, subs))
+            sep = ""
+        words, redirs, subs = [], [], []
 
     def add(chars, typed):
         nonlocal cur, raw
@@ -111,19 +152,28 @@ def _parse(text):
                     buf, j = buf + text[j + 1], j + 2
                     continue
                 if text[j] == "`" or text.startswith("$(", j):
-                    raise Unsure("a command substitution")
+                    inner, j = _substitution(text, j)
+                    subs.append(inner)
+                    buf += SUB
+                    continue
                 buf, j = buf + text[j], j + 1
             if j >= n:
                 raise Unsure("a quote stays open")
             add(buf, text[i:j + 1])
             i = j + 1
-        elif c == "`" or text.startswith(("$(", "<(", ">("), i):
+        elif c == "`" or text.startswith("$(", i):
+            inner, j = _substitution(text, i)
+            subs.append(inner)
+            add(SUB, text[i:j])
+            i = j
+        elif text.startswith(("<(", ">("), i):
             raise Unsure("a command substitution")
         elif c in " \t":
             end_word()
             i += 1
         elif c in SPLIT and not _redirect_char(c, text, i, raw):
             end_segment()
+            sep += c
             i += 1
             if c == "\n":
                 for delim in heredocs:
@@ -162,23 +212,33 @@ def _skip_heredoc(text, i, delim):
     return min(j, len(text))
 
 
-def check(command, may_write, cwd_changed=False, remote=False):
-    """The reason to refuse command, or None. may_write(path) says whether a redirect may write that path."""
+def check(command, may_write, cwd_changed=False, remote=False, known=None):
+    """The reason to refuse command, or None. may_write(path) says whether a redirect may write that path. known: the
+    tool variables of the command that holds this substituted command."""
     try:
         segs = _parse(command)
     except Unsure as e:
         return f"{e}: not checked"
-    known, leading = {}, True  # NAME=path of a routing tool at the start: W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W
-    for words, redirs in segs:
-        if words and all(ASSIGN.match(w) for w in words):
-            if leading:
-                known.update(kv for kv in (w.split("=", 1) for w in words) if _tool_name(kv[1]))
-        else:
-            leading = False
+    # NAME=path of a tool: W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W. It counts only when the
+    # assignment surely runs in this shell and nothing else in the command names NAME.
+    known, plain = dict(known or {}), True
+    named = [m.group(1) for words, *_ in segs for w in words if (m := re.match(r"([A-Za-z_]\w*)(\+?=|$)", w))]
+    for i, (words, redirs, sep, subs) in enumerate(segs):
+        after = segs[i + 1][2] if i + 1 < len(segs) else ""
+        if "(" in sep or ")" in sep or (words and words[0] in KEYWORDS | {"for", "case", "select", "function"}):
+            plain = False
+        for name in [n for n in known if any(re.match(rf"{n}(\+?=|$)", w) for w in words)]:
+            del known[name]
         words = [known.get(w.strip("${}"), w) if re.fullmatch(r"\$\w+|\$\{\w+\}", w) else w for w in words]
-        why = _segment(words, redirs, may_write, cwd_changed, remote)
+        for inner in subs:
+            if check(inner, may_write, cwd_changed, remote, known):
+                return "a command substitution: not checked"
+        why = _segment(words, redirs, may_write, cwd_changed, remote, subs)
         if why:
-            return why
+            return why.replace(SUB, "$(…)")
+        if plain and words and all(ASSIGN.match(w) for w in words) and not sep.strip(";\n") \
+                and after.strip(";\n") in ("", "&&"):
+            known.update((k, v) for k, v in (w.split("=", 1) for w in words) if _tool_name(v) and named.count(k) == 1)
         if words and words[0] == "cd":
             cwd_changed = True
     return None
@@ -197,7 +257,7 @@ def _target_ok(op, target, may_write, cwd_changed):
     return may_write(Path(path))
 
 
-def _segment(words, redirs, may_write, cwd_changed, remote=False):
+def _segment(words, redirs, may_write, cwd_changed, remote=False, subs=()):
     for op, target in redirs:
         if not _target_ok(op, target, may_write, cwd_changed):
             return f"`{op} {target}` writes a file that is not a file of the watchdog"
@@ -218,6 +278,8 @@ def _segment(words, redirs, may_write, cwd_changed, remote=False):
         return f"`{text}`: changes how a program runs"
     if remote and name in ROUTING:
         return f"`{text}`: the other machine is read-only (rules.md, rule 9)"
+    if any(SUB in a for a in args) and _substitution_may_write(name, args, subs):
+        return f"`{text}`: a command substitution may give an argument that writes"
     handler = HANDLERS.get(name)
     if handler:
         why = handler(args, may_write)
@@ -226,6 +288,16 @@ def _segment(words, redirs, may_write, cwd_changed, remote=False):
     else:
         why = "this program is not on the list of read-only and routing commands"
     return f"`{text}`: {why}" if why else None
+
+
+def _substitution_may_write(name, args, subs):
+    if name == "git":
+        return not all(GIT_ID.fullmatch(inner.strip()) for inner in subs)
+    if name == "export":
+        return not all(ASSIGN.match(a) for a in args)
+    if name == "af":
+        return args[:1] != ["inbox"]
+    return name in ARGUMENT_WRITES
 
 
 def _tool_name(word):
@@ -285,6 +357,8 @@ def _read(name, args):
         return _sed(args)
     if name in ("tail", "gtail") and any(a in ("-f", "-F", "--follow") or a.startswith("--follow=") for a in args):
         return "tail -f does not end"
+    if name == "printf" and any(a.startswith("-v") for a in args):
+        return "printf -v sets a shell variable"
     if name in ("date", "gdate") and any(a in ("-s", "--set") or a.startswith("--set=") for a in args):
         return "date -s sets the clock"
     if name == "hostname" and args:
@@ -355,8 +429,60 @@ def _gh(args, _):
     if not args or args[0] not in GH_READ:
         return "gh: only read commands"
     if args[0] == "api":
-        return "gh api writes with this argument" if any(a.startswith(GH_API_WRITE) for a in args) else None
+        write = any(a.startswith(GH_API_WRITE) or re.match(r"-[a-zA-Z]*[XfF]", a) for a in args)
+        return "gh api writes with this argument" if write else None
     return None if len(args) > 1 and args[1] in GH_READ[args[0]] else f"gh {args[0]}: only read commands"
+
+
+def _awk(args, _):
+    """awk as a filter: -F, -v and a program text that runs no command and writes no file."""
+    i = 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "-":
+        if args[i] in ("-F", "-v"):
+            i += 2
+        elif args[i].startswith(("-F", "-v")):
+            i += 1
+        elif args[i] == "--":
+            i += 1
+            break
+        else:
+            return f"awk {args[i]} is not allowed"
+    if i >= len(args) or re.fullmatch(r"\$\{?\w+\}?", args[i]):
+        return "the awk program is not known"
+    program = args[i]
+    if any(a.startswith("-") and a != "-" for a in args[i + 1:]):
+        return "awk takes no option after the program"
+    if "system" in program or "getline" in program or "@" in program or "\\\n" in program:
+        return "this awk program may run a command"
+    # A redirect stands after its print: before the first print, ">" can only compare.
+    printed = program[program.find("print"):] if "print" in program else ""
+    if re.search(r"[>|]", printed.replace("||", "").replace(">=", "")):
+        return "this awk program may redirect its output (a `>` or `|` after print)"
+    return None
+
+
+def _xcrun(args, _):
+    """xcrun devicectl: the two reads only; --json-output and --log-output write a file."""
+    for head, with_value in ((["devicectl", "list", "devices"], ()),
+                             (["devicectl", "device", "info", "apps"], ("--device", "-d", "--bundle-id"))):
+        if args[:len(head)] == head:
+            rest = iter(args[len(head):])
+            for a in rest:
+                if a in with_value:
+                    next(rest, None)
+                elif a not in ("-q", "--quiet", "--include-all-apps") and a.split("=")[0] not in with_value:
+                    return f"xcrun devicectl {a} is not allowed"
+            return None
+    return "xcrun: only devicectl list devices and devicectl device info apps"
+
+
+def _rtk(args, may_write):
+    """rtk <cmd> (the rtk hook rewrites commands to this form) is <cmd>; rtk read is a file read."""
+    if not args or args[0] not in RTK:
+        return "rtk: only the read commands"
+    if args[0] == "read":
+        return None
+    return _segment(list(args), [], may_write, False)
 
 
 ROUTING = frozenset("dqueue watchdog.py rex af ssh python python3".split())
@@ -419,4 +545,5 @@ HANDLERS = {
     "af": _first_arg_in(AF, "af", deny=("--record", "--fix", "--apply")),
     "tailscale": _first_arg_in(frozenset(("status", "ip", "whois", "ping", "version")), "tailscale"),
     "uniq": _uniq, "guniq": _uniq, "sort": _sort, "gsort": _sort,
+    "awk": _awk, "gawk": _awk, "xcrun": _xcrun, "rtk": _rtk,
 }
