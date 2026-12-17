@@ -31,6 +31,47 @@ class KindTest(unittest.TestCase):
             self.assertEqual(dp.kind_of(text), kind, text)
 
 
+class InstallKindTest(unittest.TestCase):
+    def test_app_install_on_a_device_is_not_a_tool_install(self):
+        for text in ["yes, run the docs fix before the install",
+                     "yes, install on the four projects after the merge",
+                     "go ahead, install when the slot is free",
+                     "ok, finish the grey band fix and install",
+                     "yes, install on the iPhone Air",
+                     "yes, install the build on the phone via xcrun devicectl",
+                     "ok, upload to TestFlight and install the app",
+                     "yes, install the build and check the version",
+                     "yes, install it on the slave after the package is built",
+                     "yes, install the release candidate version",
+                     "install the project's package on the slave",
+                     "install on the Mac the new version of the app",
+                     "ok, install after the tool run finishes",
+                     "yes, install and run the version check",
+                     "yes, install the version 2 build on the slave",
+                     "go ahead, install the cli app on the slave",
+                     "install the package on the mac mini and run it",
+                     "install the package after merge",
+                     "upgrade the package on the slave then run the app",
+                     "upgrade the version of the app",
+                     "install the package version on the Apple Watch",
+                     "install the tool on the watch",
+                     "install the app via brew cask on the slave",
+                     "brew install the app"]:
+            self.assertNotEqual(dp.kind_of(text), "install-tool", text)
+
+    def test_tool_installs_still_match(self):
+        for text in ["Install jq via brew", "Upgrade the tool to 2.1", "yes, brew install shellcheck",
+                     "install the cask for rex", "install the tool", "upgrade the cli"]:
+            self.assertEqual(dp.kind_of(text), "install-tool", text)
+
+    def test_the_five_chat_lines_do_not_make_a_proposal(self):
+        lines = ["yes, run the docs fix before the install", "yes, install on the four projects after the merge",
+                 "go ahead, install when the slot is free", "ok, finish the grey band fix and install",
+                 "yes, install on the iPhone Air"]
+        got = dp.from_chat([("2026-12-15", t) for t in lines])
+        self.assertFalse([d for d in got if d["kind"] == "install-tool"])
+
+
 class AnswerTest(unittest.TestCase):
     def test_classes(self):
         self.assertEqual(dp.answer_class("decided 2026-12-15: yes, merge and push"), "yes")
