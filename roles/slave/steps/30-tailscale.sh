@@ -8,7 +8,7 @@ af_load_config
 # sharing blocked, it cuts SSH, Screen Sharing and the FileVault SSH unlock on
 # the LAN. Allow it before anything else here.
 if have mullvad; then
-  if mullvad lan get 2>/dev/null | grep -q ': allow$'; then
+  if grep -q ': allow$' <<<"$(mullvad lan get 2>/dev/null)"; then
     ok "Mullvad: local network sharing allowed"
   else
     run mullvad lan set allow \

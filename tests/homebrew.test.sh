@@ -46,7 +46,7 @@ check() {  # check <description> <command...>
 called()       { grep -qF -- "$1" "$tmp/calls"; }
 not_called()   { [[ -f "$tmp/calls" ]] && ! grep -qF -- "$1" "$tmp/calls"; }
 adopt_first()  { [[ "$(grep -n -- '--adopt claude' "$tmp/calls" | cut -d: -f1)" -lt "$(grep -n '^brew bundle' "$tmp/calls" | head -1 | cut -d: -f1)" ]]; }
-no_upgrading() { ! grep '^brew bundle' "$tmp/calls" | grep -qv -- '--no-upgrade'; }
+no_upgrading() { ! grep '^brew bundle' "$tmp/calls" | grep -v -- '--no-upgrade' >/dev/null; }
 
 check "slave Brewfile pins a node@NN line"       [ -n "$node_formula" ]
 check "slave Brewfile has no plain node"         bash -c "! grep -qE '^brew \"node\"' '$repo/roles/slave/Brewfile'"

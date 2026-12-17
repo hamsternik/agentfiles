@@ -98,7 +98,7 @@ check "rules.md: dqueue add has --title"        holds "$skill/rules.md" "dqueue 
 
 # Rule 1 against inline work (gaps G3, G4, G5). The phrases may wrap: compare them in one line, inside section 1.
 rule1() {
-  sed -n '/^## 1\./,/^## 2\./p' "$skill/rules.md" | tr '\n' ' ' | tr -s ' ' | grep -qF -- "$1"
+  grep -qF -- "$1" <<<"$(sed -n '/^## 1\./,/^## 2\./p' "$skill/rules.md" | tr '\n' ' ' | tr -s ' ')"
 }
 for anchor in \
   "facts already in context" \
@@ -116,10 +116,10 @@ done
 
 # A one-line task needs no prompt file (gap G2, option A).
 rule8() {
-  sed -n '/^## 8\./,/^## 9\./p' "$skill/rules.md" | tr '\n' ' ' | tr -s ' ' | grep -qF -- "$1"
+  grep -qF -- "$1" <<<"$(sed -n '/^## 8\./,/^## 9\./p' "$skill/rules.md" | tr '\n' ' ' | tr -s ' ')"
 }
 # shellcheck disable=SC2016  # literal text in SKILL.md, not expanded
-start_row() { grep -F -- '| `python3 $W start' "$skill/SKILL.md" | grep -qF -- "$1"; }
+start_row() { grep -qF -- "$1" <<<"$(grep -F -- '| `python3 $W start' "$skill/SKILL.md")"; }
 check "rules.md rule 8: --first-prompt"         rule8 '--first-prompt "<one line>"'
 check "rules.md rule 8: --prompt-file, long"    rule8 "for a long task"
 check "SKILL.md start row: --first-prompt"      start_row "--first-prompt"
