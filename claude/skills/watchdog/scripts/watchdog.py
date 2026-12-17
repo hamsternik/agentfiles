@@ -69,7 +69,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            watchdog title whose successor has the same title (or its new form). The successor must be ready.
            --verify: is it archived?
            with --frontend rex: a dry run; --yes types /rename (watchdog only) and /exit, then renames the window.
-           It types only when the session is idle and its input box is empty, and presses Enter only when the box
+           It types only when the session is idle and its input box is empty (grey text that Claude Code writes
+           itself, a placeholder or a prompt suggestion, is not text; typed text is), and presses Enter only when the box
            holds exactly the command; else it stops (exit 11). Run it again after a partial archive.
            It types only into a pane that runs the session: a sessions file with a parkedJobId (the conversation
            moved to a background job) or a pane that now runs another session id: nothing typed (exit 12).

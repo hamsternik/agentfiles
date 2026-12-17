@@ -661,5 +661,66 @@ class TestSteps(Base):
             self.assertIn(line, out)
 
 
+class TestInputText(unittest.TestCase):
+    """rex.input_text: the text in Claude Code's input box, as `rex capture --format=vt` shows it. Grey text that Claude
+    Code writes itself (a placeholder, a prompt suggestion) is not text of a person. Formats seen on 2026-12-17:
+    placeholder = SGR 2; suggestion = the colour of the hint line (shift+tab to cycle); typed text = no colour code."""
+    RULE = "\x1b[0m\x1b[38;2;136;136;136m" + "─" * 30 + "\x1b[0m\r\n"
+
+    def screen(self, box, hint_sgr="38;2;95;95;95", hint=True):
+        line = (f"  \x1b[0m\x1b[38;2;255;193;7m⏵⏵ auto mode on\x1b[0m\x1b[{hint_sgr}m (shift+tab to cycle)\x1b[0m"
+                if hint else "  \x1b[0m\x1b[38;2;255;193;7m⏵⏵ auto mode on\x1b[0m")
+        return "\r\n" * 3 + self.RULE + box + "\r\n" + self.RULE + "  /tmp/x model\r\n" + line
+
+    def text(self, *a, **k):
+        from launchers import rex
+        return rex.input_text(self.screen(*a, **k))
+
+    def test_an_empty_box(self):
+        self.assertEqual(self.text("❯\xa0\x1b[0m"), "")
+
+    def test_a_placeholder_in_sgr_2_is_not_text(self):
+        self.assertEqual(self.text('❯\xa0\x1b[0m\x1b[2mTry "how does <filepath> work?"\x1b[0m'), "")
+
+    def test_a_suggestion_in_the_colour_of_the_hint_line_is_not_text(self):  # the line the owner's watchdog captured
+        box = "❯ \x1b[0m\x1b[38;2;95;95;95mgo ahead with the handoff\x1b[0m"
+        self.assertEqual(self.text(box), "")
+        self.assertEqual(self.text(box.replace("❯ ", "❯\xa0")), "")
+
+    def test_the_colour_is_read_from_the_hint_line_not_fixed(self):
+        box = "❯\xa0\x1b[0m\x1b[38;2;10;20;30mgo ahead\x1b[0m"
+        self.assertEqual(self.text(box, hint_sgr="38;2;10;20;30"), "")
+        self.assertEqual(self.text(box, hint_sgr="38;2;95;95;95"), "go ahead")  # another colour: text, so refuse
+
+    def test_the_same_colour_on_a_256_colour_theme(self):
+        box = "❯\xa0\x1b[0m\x1b[38;5;244mgo ahead\x1b[0m"
+        self.assertEqual(self.text(box, hint_sgr="38;5;244"), "")
+
+    def test_the_prompt_sign_itself_in_the_hint_colour_keeps_the_box(self):
+        self.assertEqual(self.text("\x1b[0m\x1b[38;2;95;95;95m❯\xa0go ahead\x1b[0m"), "")
+
+    def test_typed_text_is_text(self):
+        self.assertEqual(self.text("❯\xa0typed words"), "typed words")
+
+    def test_typed_text_with_a_grey_completion_is_still_text(self):
+        box = "❯\xa0typed words\x1b[0m\x1b[38;2;95;95;95m and a completion\x1b[0m"
+        self.assertEqual(self.text(box), "typed words")
+
+    def test_the_box_shows_exactly_the_typed_line_after_typing(self):  # the suggestion goes away when a person types
+        self.assertEqual(self.text("❯\xa0/exit"), "/exit")
+
+    def test_no_hint_line_means_no_colour_is_known_so_grey_text_is_text(self):  # the safe default: refuse
+        box = "❯\xa0\x1b[0m\x1b[38;2;95;95;95mgo ahead\x1b[0m"
+        self.assertEqual(self.text(box, hint=False), "go ahead")
+
+    def test_a_second_text_line_in_the_box_counts(self):
+        box = "❯\xa0line one\r\n  line two"
+        self.assertEqual(self.text(box), "line one\nline two")
+
+    def test_no_box_is_none(self):
+        from launchers import rex
+        self.assertIsNone(rex.input_text("just text\r\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
