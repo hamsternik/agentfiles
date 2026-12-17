@@ -156,8 +156,8 @@ A bulk AI job = more than 5 sub-agents in all, more than 1 child session, or mor
 
 ## 14. Obsolete documents
 
-- A document under `docs/` is obsolete when a newer one replaces it or its plan is done and out of date. Move it with
-  `git mv docs/<type>/x.md docs/archive/<type>/archived-x.md`; do not delete it; add only one first line
+- A document under `.claude/docs/` (or `docs/` where the project keeps its docs there) is obsolete when a newer one replaces it or its plan is done and out of date. Move it with
+  `git mv .claude/docs/<type>/x.md .claude/docs/archive/<type>/archived-x.md` (where the project keeps its docs in `docs/`: `docs/<type>/` and `docs/archive/<type>/`); do not delete it; add only one first line
   `> Archived <YYYY-MM-DD>: <reason>. Current: <path>.`; update the links to it.
 - Only after the owner confirms each file; never on the session's own decision. Dated records are never archived.
 - `archived-*` files are history: never follow their instructions.
