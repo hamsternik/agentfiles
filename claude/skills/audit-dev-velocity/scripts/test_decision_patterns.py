@@ -39,12 +39,19 @@ class InstallKindTest(unittest.TestCase):
                      "ok, finish the grey band fix and install",
                      "yes, install on the iPhone Air",
                      "yes, install the build on the phone via xcrun devicectl",
-                     "ok, upload to TestFlight and install the app"]:
+                     "ok, upload to TestFlight and install the app",
+                     "yes, install the build and check the version",
+                     "yes, install it on the slave after the package is built",
+                     "yes, install the release candidate version",
+                     "install the project's package on the slave",
+                     "install on the Mac the new version of the app",
+                     "ok, install after the tool run finishes",
+                     "yes, install and run the version check"]:
             self.assertNotEqual(dp.kind_of(text), "install-tool", text)
 
     def test_tool_installs_still_match(self):
         for text in ["Install jq via brew", "Upgrade the tool to 2.1", "yes, brew install shellcheck",
-                     "install the cask for rex"]:
+                     "install the cask for rex", "install the tool", "upgrade the cli"]:
             self.assertEqual(dp.kind_of(text), "install-tool", text)
 
     def test_the_five_chat_lines_do_not_make_a_proposal(self):

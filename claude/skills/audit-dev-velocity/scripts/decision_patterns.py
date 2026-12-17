@@ -27,7 +27,7 @@ KINDS = [
     ("rule-text", r"claude\.md|\brules?\b|standing|memory (file|rule)"),
     # A tool install only: a bare "install" is mostly an app install on a device (precision first).
     ("install-tool", r"\bbrew\b|\bcask\b|\bformula\b|\bhomebrew\b"
-                     r"|\b(?:install|upgrade)\w*\b[^.\n]{0,30}\b(?:tool|package|cli|version)\b"),
+                     r"|\b(?:install|upgrade)\w*\s+(?:the\s+)?(?:tool|cli|package|version)\b"),
     ("push-merge", r"\bpush|\bmerge"),
     ("commit", r"\bcommit"),
     ("archive", r"archiv|\bretire"),
