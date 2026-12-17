@@ -1,28 +1,28 @@
 ---
 name: audit-dev-velocity
-description: Audit Nikita's Claude Code work over a time window, find the bottlenecks that slowed velocity, and propose concrete improvements. Flags: `-daily` (last 24 h) or `-weekly` (last 7 days, the default). Reads all session transcripts under ~/.claude/projects, git state and memory; writes .claude/docs/audits/velocity-audit-<date>-<daily|weekly>.md (evidence) + .html (2-page summary with charts) in the project root and a short chat summary. Use when he asks "audit my work", "what slowed me down", "velocity audit", "daily/weekly review", or when the Friday scheduled task fires.
+description: Audit the owner's Claude Code work over a time window, find the bottlenecks that slowed velocity, and propose concrete improvements. Flags: `-daily` (last 24 h) or `-weekly` (last 7 days, the default). Reads all session transcripts under ~/.claude/projects, git state and memory; writes .claude/docs/audits/velocity-audit-<date>-<daily|weekly>.md (evidence) + .html (2-page summary with charts) in the project root and a short chat summary. Use when he asks "audit my work", "what slowed me down", "velocity audit", "daily/weekly review", or when the Friday scheduled task fires.
 argument-hint: "[-daily | -weekly]"
 ---
 
 # audit-dev-velocity
 
 Investigation only. Read transcripts, git and memory. Do not change settings, hooks, code or
-sessions in this skill — the proposals are for Nikita to approve. Write replies in ASD-STE100
+sessions in this skill — the proposals are for the owner to approve. Write replies in ASD-STE100
 Simplified Technical English (his global CLAUDE.md).
 
 ## 0. Scheduled run: no question, no approval wait
 
-When the scheduled task `run-weekly-velocity-audit` starts the skill, or when Nikita is not at the
+When the scheduled task `run-weekly-velocity-audit` starts the skill, or when the owner is not at the
 keyboard, the run goes from the first step to the chat summary without a stop:
 
 - Never call `AskUserQuestion`. Never start an interview, and never wait for an approval of a plan
   or of a proposal. The interview rule of the global CLAUDE.md is for a plan or a spec; the audit is
-  a report. A proposal that needs a plan gets its plan only when Nikita asks in a later session.
+  a report. A proposal that needs a plan gets its plan only when the owner asks in a later session.
 - Write every open decision as one numbered item in the "Open questions" section of the `.md` and
-  the `.html`. Each item is a question that Nikita answers on its own, later.
+  the `.html`. Each item is a question that the owner answers on its own, later.
 - The run never renames, archives, moves or deletes a file. The only step that touches a file of
   the repo is the write of the two audit files. Step 5.1 lists the obsolete-document candidates
-  with their proposed first lines; the renames wait for Nikita's confirmation, one file at a time,
+  with their proposed first lines; the renames wait for the owner's confirmation, one file at a time,
   in a later session. If any other step would need such a manual check, list the files in the
   report and continue.
 - On 2026-10-23 the Friday run asked 4 questions at 10:48 UTC and waited 5.2 h for the answers.
@@ -37,7 +37,7 @@ Arguments: `$ARGUMENTS`
 | `-daily` (also `daily`, `24h`) | last 24 h | `--hours 24` | `-daily` |
 | `-weekly` (also `weekly`, `7d`) or no flag | last 7 days | `--days 7` | `-weekly` |
 
-- Any other flag → stop and tell Nikita the two valid flags. Do not guess a window.
+- Any other flag → stop and tell the owner the two valid flags. Do not guess a window.
 - Output root = the MAIN clone (`git rev-parse --git-common-dir`, its parent; fallback: the cwd). Folder: `.claude/docs/audits/`
   (created if missing); where the repo has no `.claude/docs/` but has `docs/audit/`, use that. Files:
   `.claude/docs/audits/velocity-audit-<YYYY-MM-DD>-<daily|weekly>.md` and `.html`. Use the local date
@@ -58,7 +58,7 @@ files) and `sessions` (per transcript, sorted by active time). Key fields per se
 | Field | Meaning |
 |---|---|
 | `active_s` / `wall_s` | time with gaps ≤ 5 min / first to last record in the window |
-| `human_wait` | gap from the last assistant output to Nikita's next message (median, p90, ≥ 30 min) |
+| `human_wait` | gap from the last assistant output to the owner's next message (median, p90, ≥ 30 min) |
 | `ask_user` | AskUserQuestion count and the time each one blocked the session |
 | `notifications`, `monitors`, `sleep_cmds`, `wakeups` | background polling load |
 | `tokens_by_trigger` | context tokens read in turns started by `human`, `notification`, `peer` |
@@ -95,7 +95,7 @@ Use these categories. One finding = one cause, with numbers and the sessions it 
 
 | Code | Category | Typical evidence |
 |---|---|---|
-| H | Waiting on Nikita | AskUserQuestion waits, human_wait ≥ 30 min, decision queue in memory |
+| H | Waiting on the owner | AskUserQuestion waits, human_wait ≥ 30 min, decision queue in memory |
 | L | Usage limits and token burn | limit_hits, limit_blocked_wall_s, tokens_in, tokens_in_notification share |
 | C | Context pressure | max_context ≥ 600k, prompt_too_long, manual compactions |
 | B | Background polling | notifications, Monitor, sleep, wakeups per session |
@@ -126,7 +126,7 @@ candidates. Never rename a file in the audit run itself.
    Drop a false signal and say why in one line.
 3. Write the section "Obsolete documents" in the `.md`: a table (repo/path, signal, evidence,
    proposed first line `> Archived <YYYY-MM-DD>: <reason>. Current: <path or link>.`).
-4. On Nikita's confirmation only (per file): rename to `archived-<name>` in the same folder
+4. On the owner's confirmation only (per file): rename to `archived-<name>` in the same folder
    (`git mv`, or `mv` for an untracked file), add the first line (an HTML comment in `.html`),
    fix the path text of the links in the repo, and make one commit per repo
    ("Archive obsolete docs: …") after the repo's tests pass.
@@ -146,7 +146,7 @@ screen, a 1–2 sentence TL;DR at the top of each section, open questions as a n
 at the end, `<title>` = H1 = "Velocity Audit" with no date; the date and the window go in the
 caption under the H1). Content:
 
-- Verdict line + 4 stat tiles (active hours, hours blocked on Nikita, hours blocked by limits,
+- Verdict line + 4 stat tiles (active hours, hours blocked on the owner, hours blocked by limits,
   share of tokens in notification turns).
 - Chart 1: time lost by category (horizontal bars, inline SVG).
 - Chart 2: tokens by trigger per day or per top session (stacked bars, inline SVG).
@@ -156,11 +156,11 @@ Inline SVG and inline CSS only. Colours as `:root` tokens with a dark-mode block
 external scripts.
 
 Check the length: find a Python with playwright (`python3 -c 'import playwright'`, else
-`~/Developer/_work/example-app/.venv/bin/python`) and run
+the `.venv` Python of any project that has playwright) and run
 `scripts/pdfcheck.py <report.html> <scratch>/report.pdf`. More than 2 pages or 1,400 words →
 cut text, not font size. Look at the phone PNG: no horizontal overflow.
 
-Do not publish the HTML as an artifact unless Nikita asks. Offer it in one line.
+Do not publish the HTML as an artifact unless the owner asks. Offer it in one line.
 
 ## 7. Chat summary
 
@@ -168,9 +168,9 @@ At most 8 lines: the verdict, the top 3 bottlenecks with hours, the top 3 propos
 file links. Weekly: one more line "N obsolete-document candidates (S strong); confirm to archive". When the scheduled task runs it, also send the `.html` with SendUserFile
 (status `proactive`) when that tool is available.
 
-## 8. Slack: send the summary to Nikita
+## 8. Slack: send the summary to the owner
 
-After the chat summary, send the same text as one Slack direct message to Nikita's own Slack user,
+After the chat summary, send the same text as one Slack direct message to the owner's own Slack user,
 automatically, in every run (scheduled or by hand):
 
 - Tool: the Slack connector's `slack_send_message` with `channel_id` = the logged-in user's own

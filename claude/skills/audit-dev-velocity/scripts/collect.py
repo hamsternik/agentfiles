@@ -41,10 +41,10 @@ def parse_ts(s):
 
 
 def project_name(dirname):
-    # "-Users-hamsternik-Developer--work-example-app" -> "example-app"
+    # "-Users-<user>-Developer--work-example-app" -> "example-app"; the group is "work" or the user name
     name = dirname.rsplit("--", 1)[-1]
     parts = name.split("-", 1)
-    return parts[1] if len(parts) == 2 and parts[0] in ("work", "hamsternik") else name
+    return parts[1] if len(parts) == 2 and parts[0] in ("work", os.path.basename(os.path.expanduser("~"))) else name
 
 
 def text_of(content):

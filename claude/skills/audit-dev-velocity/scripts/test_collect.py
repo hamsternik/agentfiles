@@ -84,8 +84,9 @@ class CollectTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_project_name(self):
-        self.assertEqual(collect.project_name("-Users-hamsternik-Developer--work-example-app"),
-                         "example-app")
+        self.assertEqual(collect.project_name("-Users-someone-Developer--work-example-app"), "example-app")
+        user = os.path.basename(os.path.expanduser("~"))
+        self.assertEqual(collect.project_name(f"-Users-{user}-Developer--{user}-example-app"), "example-app")
         self.assertIn("demo", self.data["projects"])
 
     def test_window_drops_old_records(self):
