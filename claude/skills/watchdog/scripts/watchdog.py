@@ -63,6 +63,13 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            its branch is not merged into origin/main (a squash merge counts: same tree as a commit of origin/main,
            or `git cherry` shows no patch left), or another live session shares the worktree (no --force);
            --keep-worktree: only end the session (no git check, the worktree and branch stay, the board says done);
+           --remove-worktree: the owner's explicit clean-up step (rules.md rule 12): run it only on his "clean up" for
+           that worktree. The session is archived as above, then the worktree folder is MOVED to
+           ~/.Trash/<project>-worktrees-<YYYYMMDD>/<name> (never rm), `git worktree prune`, `git branch -d` when merged
+           (a squash merge counts). The dry run lists the path, the branch and its merge state, tracked changes, the
+           untracked and ignored leftovers (they go to the Trash too) and every process that uses the folder (lsof,
+           any program; the retired tab's own shell is the one allowed user). Refused, nothing changed: tracked
+           changes, an unmerged branch, another process in the folder. With --keep-worktree: usage error (64);
            --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
            worktree and branch, notes the session done on the board. A WATCHDOG session (its successor is ready):
            the hand-off. Archived: a session of any title by its recorded successor (--caller); with no record, a
@@ -116,7 +123,7 @@ Exit codes: 0 ok, 1 no session, 2 refused, 3 duplicates, 4 Fable without the own
   7 rename not seen, 8 the old process did not exit, 9 no pane has the pid,
   10 the background-work menu and the successor may be its child (nothing chosen), 11 the session is busy or its
   input box is not empty, 12 the pane does not run the session, 13 `claude stop` failed, 64 usage; a failed rex call: its code.
-Env: WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
+Env: WATCHDOG_TRASH (the Trash folder for --remove-worktree, ~/.Trash), WATCHDOG_WAIT (s, 60: name wait), WATCHDOG_VERIFY (tries, 10: rename check), WATCHDOG_EXIT_WAIT (s, 30).
 """
 
 SUFFIX = re.compile(r" #[0-9a-f]{8}$")
@@ -740,11 +747,19 @@ def cmd_archive(a):
                 or not name.strip() or name.lower().startswith(("deprecated ", "moved to"))
                 or bool(recorded_successors(a.session)))
     if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
-        if a.keep_worktree:
-            return _err("--keep-worktree is for a work session; a hand-off has no worktree to keep", 2)
+        if a.keep_worktree or a.remove_worktree:
+            return _err("--keep-worktree and --remove-worktree are for a work session; a hand-off has no worktree", 2)
         return cmd_retire(a)
     state = None if a.keep_worktree else archive.git_state(target.get("cwd"))  # kept: no git check, no removal
-    why = archive.refusals(state)
+    cleanup = None
+    if a.remove_worktree:  # the owner's clean-up step (rules.md rule 12): the folder goes to the Trash
+        found = archive.users(state["top"], archive.family(target["pid"])) if state and state["linked"] else []
+        why = archive.remove_refusals(state, found)
+        cleanup = {"worktree": state["top"], "branch": state["branch"], "merged_by": state["merged_by"],
+                   "tracked": state["tracked"], "untracked": state["untracked"], "ignored": state["ignored"],
+                   "users": found or []} if state else {}
+    else:
+        why = archive.refusals(state)
     if state and state["linked"]:  # another live session in the same worktree would lose its folder
         for d in live_entries():
             cwd = Path(d.get("cwd") or "").resolve()
@@ -752,11 +767,21 @@ def cmd_archive(a):
                 why.append(f"session {d.get('sessionId')} ({d.get('name')!r}) also runs in {state['top']}")
     if why:
         return _err(f"session {a.session} ({name!r}) is not archived: " + "; ".join(why) + " (ask the owner)", 2)
-    gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
+    if cleanup:
+        trash = (os.environ.get("WATCHDOG_TRASH") or os.path.expanduser("~/.Trash"), Path(state["main"]).name,
+                 _now().strftime("%Y%m%d"))
+        gone = archive.plan(state, trash=trash, allowed=archive.family(target["pid"], descendants=False))
+        cleanup["trash"] = str(archive._trash_target(gone))
+    else:
+        gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
     data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": name, "type": ["/exit"],
             "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")}, "_plan": gone}
     steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone),
                             *(["the worktree stays (--keep-worktree)"] if a.keep_worktree else [])])
+    if cleanup:
+        data["cleanup"] = cleanup
+        steps_text += "; " + "; ".join(
+            f"{k}: {', '.join(map(str, cleanup[k]))}" for k in ("tracked", "untracked", "ignored") if cleanup[k])
     data_out = {k: v for k, v in data.items() if k != "_plan"}
     _out(a, data_out, f"archive {name} (pid {target['pid']}): {steps_text}")
     a.decision = data
@@ -1051,7 +1076,10 @@ def main(argv=None):
     p.add_argument("--session", required=True)
     p.add_argument("--caller")
     p.add_argument("--verify", action="store_true")
-    p.add_argument("--keep-worktree", action="store_true", help="end the session only: no git check, worktree stays")
+    keep = p.add_mutually_exclusive_group()
+    keep.add_argument("--keep-worktree", action="store_true", help="end the session only: no git check, worktree stays")
+    keep.add_argument("--remove-worktree", action="store_true",
+                      help="the owner's clean-up step: the worktree folder goes to the Trash")
     _frontend(p, retire=True)
     p = add("init")
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")
