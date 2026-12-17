@@ -68,7 +68,7 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            ~/.Trash/<project>-worktrees-<YYYYMMDD>/<name> (never rm), `git worktree prune`, `git branch -d` when merged
            (a squash merge counts). The dry run lists the path, the branch and its merge state, tracked changes, the
            untracked and ignored leftovers (they go to the Trash too) and every process that uses the folder (lsof,
-           any program; the retired tab's own shell is the one allowed user). Refused, nothing changed: tracked
+           any program; the archived tab's own shell is the one allowed user). Refused, nothing changed: tracked
            changes, an unmerged branch, another process in the folder. With --keep-worktree: usage error (64);
            --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
            worktree and branch, notes the session done on the board. A WATCHDOG session (its successor is ready):
