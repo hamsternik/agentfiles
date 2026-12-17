@@ -50,7 +50,7 @@ backed_up() {  # one backup holds the file as it was before the step
   for f in "$1/$local_settings".bak-*; do cmp -s "$f" "$tmp/p2.original" && return 0; done
   return 1
 }
-git_hides_settings() { ! git -C "$1" status --porcelain --untracked-files=all | grep -q 'settings\.local\.json'; }
+git_hides_settings() { ! grep -q 'settings\.local\.json' <<<"$(git -C "$1" status --porcelain --untracked-files=all)"; }
 
 link="home/.claude/skills/watchdog"
 src="$repo/claude/skills/watchdog"

@@ -61,7 +61,7 @@ check() {  # check <description> <command...>
   else echo "FAIL $what"; sed 's/^/     /' "$tmp/out"; echo "     -- calls:"; sed 's/^/     /' "$tmp/calls"; fails=$((fails + 1)); fi
 }
 finished()     { ! grep -q 'bootstrap exited' "$tmp/out"; }
-only_reads()   { ! grep -Ev "$read_only" "$tmp/calls" | grep -q .; }
+only_reads()   { ! grep -q . <<<"$(grep -Ev "$read_only" "$tmp/calls")"; }
 home_empty()   { [[ -z "$(find "$tmp/home" -mindepth 1 -print -quit)" ]]; }
 repo_same()    { [[ "$(git -C "$repo" status --porcelain --ignored)" == "$before" ]]; }
 

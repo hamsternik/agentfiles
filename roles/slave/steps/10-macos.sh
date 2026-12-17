@@ -51,7 +51,7 @@ else
   manual "Turn on System Settings > General > Sharing > Screen Sharing (not Remote Management); allow access only for $USER. Needed for simulators and permission prompts."
 fi
 
-if fdesetup status 2>/dev/null | grep -q 'FileVault is On'; then
+if grep -q 'FileVault is On' <<<"$(fdesetup status 2>/dev/null)"; then
   log "FileVault on: after a restart, unlock over SSH from the same LAN (Tailscale starts only after the unlock). See docs/runbook.md."
 fi
 if [[ "${AF_LID_CLOSED:-0}" == 1 ]]; then

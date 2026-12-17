@@ -15,7 +15,7 @@ run sudo pmset -c sleep 0 disksleep 0 displaysleep 10 powernap 0 womp 1 tcpkeepa
 # autorestart exists on desktops only. Apple silicon laptops power on by
 # themselves when AC returns. (systemsetup -setrestartfreeze is a no-op on
 # Apple silicon and exits 0 even on error, so it is not used.)
-if pmset -g cap | grep -qw autorestart; then
+if grep -qw autorestart <<<"$(pmset -g cap)"; then
   run sudo pmset -a autorestart 1
 else
   ok "autorestart not supported on this model; it powers on when AC is connected"
