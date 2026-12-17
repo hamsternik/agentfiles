@@ -1,7 +1,7 @@
 ---
 name: audit-dev-velocity
 description: Audit the owner's Claude Code work over a time window, find the bottlenecks that slowed velocity, and propose concrete improvements. Flags: `-daily` (last 24 h) or `-weekly` (last 7 days, the default). Reads all session transcripts under ~/.claude/projects, git state and memory; writes .claude/docs/audits/velocity-audit-<date>-<daily|weekly>.md (evidence) + .html (2-page summary with charts) in the project root and a short chat summary. Use when he asks "audit my work", "what slowed me down", "velocity audit", "daily/weekly review", or when the Friday scheduled task fires.
-argument-hint: "[-daily | -weekly]"
+argument-hint: "[-daily | -weekly] [--docs-root <path>]"
 ---
 
 # audit-dev-velocity
@@ -38,8 +38,12 @@ Arguments: `$ARGUMENTS`
 | `-weekly` (also `weekly`, `7d`) or no flag | last 7 days | `--days 7` | `-weekly` |
 
 - Any other flag → stop and tell the owner the two valid flags. Do not guess a window.
+  The one extra option is `--docs-root <path>` (relative to the repo, for example `docs`): it names the
+  docs folder, wins over the detection below, and goes to `obsolete_docs.py` too. A project prompt passes it
+  when its docs live elsewhere (the project CLAUDE.md says where). Without it, the detection stays the default.
 - Output root = the MAIN clone (`git rev-parse --git-common-dir`, its parent; fallback: the cwd). Folder: `.claude/docs/audits/`
-  (created if missing); where the repo has no `.claude/docs/` but has `docs/audit/`, use that. Files:
+  (created if missing); where the repo has no `.claude/docs/` but has `docs/audit/`, use that. With `--docs-root <root>`:
+  `<root>/audits/`, or `<root>/audit/` when that folder exists already. Files:
   `.claude/docs/audits/velocity-audit-<YYYY-MM-DD>-<daily|weekly>.md` and `.html`. Use the local date
   of the window end. The suffix keeps a daily and a weekly audit of one day apart.
 - Trend comparison (step 3.4) uses the previous audit of the same mode.
@@ -119,25 +123,48 @@ a proposal that repeats an open proposal of the last audit as "repeat".
 Rule "Obsolete documents" in `~/Developer/_work/CLAUDE.md`: this audit is the only place that finds
 candidates. Never rename a file in the audit run itself.
 
-1. Run `python3 scripts/obsolete_docs.py > <scratch>/obsolete.json` (read-only; scans `.claude/docs/**` and `docs/**` of
-   every git repo directly under `~/Developer/_work`; skips linked worktrees, `archived-*` files and
-   dated records). Signals: `replaced` and `self_marked` = strong; `unreferenced` alone = check.
+1. Run `python3 scripts/obsolete_docs.py [--docs-root <root>] > <scratch>/obsolete.json` (read-only; scans `.claude/docs/**` and `docs/**` of
+   every git repo directly under `~/Developer/_work`, or only `<root>` with the option; skips linked worktrees, `archived-*` files,
+   `<docs>/archive/` and dated records). Each candidate has a `target`: `<docs>/archive/<type>/archived-<name>`. Signals: `replaced` and `self_marked` = strong; `unreferenced` alone = check.
 2. Read each candidate: its first lines and, for `replaced`, the successor named in the evidence.
    Drop a false signal and say why in one line.
 3. Write the section "Obsolete documents" in the `.md`: a table (repo/path, signal, evidence,
-   proposed first line `> Archived <YYYY-MM-DD>: <reason>. Current: <path or link>.`).
-4. On the owner's confirmation only (per file): rename to `archived-<name>` in the same folder
-   (`git mv`, or `mv` for an untracked file), add the first line (an HTML comment in `.html`),
+   proposed `target` path, proposed first line `> Archived <YYYY-MM-DD>: <reason>. Current: <path or link>.`).
+4. On the owner's confirmation only (per file): move the file to its `target`
+   `<docs>/archive/<type>/archived-<name>` (`git mv`, or `mv` for an untracked file; create the folder), add the first line (an HTML comment in `.html`),
    fix the path text of the links in the repo, and make one commit per repo
    ("Archive obsolete docs: …") after the repo's tests pass.
 
 Tests of the script: `python3 -m unittest test_obsolete_docs.py` (in `scripts/`).
 
+## 5.2 Standing rules (proposed)
+
+The owner repeats the same choices. This step finds them. It applies nothing; the owner approves each rule.
+
+1. Run `python3 scripts/decision_patterns.py --days 7 --out <scratch>/patterns.json` (`--days 1` in daily mode).
+   Inputs (read-only): every project queue (`dqueue list --all --json`; `--fresh --ssh slave` first, for the
+   queue that lives on the slave), the owner's plain chat answers in the transcripts ("yes, archive X";
+   user turns only, at most 200 characters), and the existing rules (`~/.claude/CLAUDE.md`, project
+   `CLAUDE.md` files, watchdog `rules.md`, memory files).
+2. The script groups decisions by a fixed kind (archive, commit, push-merge, install-tool, rule-text,
+   start-session, worktree-cleanup, close-row; found by keywords). The rest group by a normalized title head.
+3. Threshold: at least 3 identical answers in the window and 0 counter-examples (other yes/no answer to the same
+   kind) in the last 30 days = a proposal. At least 2 answers, or a counter-example = "watch". A default
+   taken is not an owner answer and never counts as a counter-example.
+4. Read each proposal. Check its counter-examples and its `covered_by` lines (a rule may exist already).
+   Drop a false match with one line of reason.
+5. Write the section "Standing rules (proposed)" in the `.md`: per proposal the rule text (one line, ASD-STE100),
+   the evidence (D-ids, dated quotes), the count, the counter-examples (0), the confidence, the layer
+   (test, lint/CI, rule text, memory; the inverse pyramid) and the file where it would go. Then a list
+   "Watch". The `.html` gets a short block: the count and at most 3 rules.
+
+Tests: `python3 -m unittest test_decision_patterns.py` (in `scripts/`).
+
 ## 6. Write the files
 
 **Markdown** (`.md`): the full evidence. Sections: Verdict, Window and totals (table), Findings
 by category (table each: number, sessions, cause), Proposals (table), Trend vs last audit,
-Method and limits, Obsolete documents (weekly only, step 5.1), Open questions. No length limit.
+Method and limits, Obsolete documents (weekly only, step 5.1), Standing rules (step 5.2), Open questions. No length limit.
 
 **HTML** (`.html`): the 2-page summary. Obey the org report rules of
 `~/Developer/_work/CLAUDE.md` when the project is under `_work` (draft: max 2 A4 pages, max

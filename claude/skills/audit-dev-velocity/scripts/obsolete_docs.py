@@ -9,12 +9,15 @@ Read-only. Prints JSON. Signals per document (rule "Obsolete documents" in ~/Dev
                 "Moved to", or says "this plan/document/… is superseded/replaced/moved"         -> strong
   unreferenced  not changed for --old-days and no current document, root .md file (CLAUDE.md,
                 README.md, PROMPT.md) or memory file names it                                  -> check
-Skipped: linked worktrees (.git is a file), `archived-*` files, dated records (a date in the file
-name, or docs/audit/ or .claude/docs/audits/), files other than .md/.html. Archived files and dated records are not
+Each candidate has a `target`: <docs>/archive/<type>/archived-<name> (the archive rule).
+Skipped: linked worktrees (.git is a file), `archived-*` files, <docs>/archive/, dated records (a date in the file
+name, or <docs>/audit/ or <docs>/audits/), files other than .md/.html. Archived files and dated records are not
 references either.
 
 Usage:
-  obsolete_docs.py [--root ~/Developer/_work] [--old-days 14] [--memory-dir DIR ...]
+  obsolete_docs.py [--root ~/Developer/_work] [--old-days 14] [--memory-dir DIR ...] [--docs-root DIR ...]
+  --docs-root: a docs folder relative to each repo (for example `docs`); it replaces the default
+  detection (`docs` and `.claude/docs`).
 """
 import argparse
 import datetime as dt
@@ -27,6 +30,7 @@ import sys
 
 EXTS = (".md", ".html")
 HEAD_LINES = 15
+DOCS_ROOTS = ("docs", os.path.join(".claude", "docs"))
 DATED = re.compile(r"(?:19|20)\d\d-?[01]\d-?[0-3]\d")
 # The mark must refer to the document: a line that starts with it (after markdown markers), or
 # "this <plan|document|…> is superseded/replaced/moved". A superseded section or a fact in the text does not count.
@@ -47,16 +51,27 @@ def repos_under(root):
     return out
 
 
-def is_skipped(rel):
+def is_skipped(rel, roots=DOCS_ROOTS):
     base = os.path.basename(rel)
+    skip = tuple(f"{r}/{sub}/" for r in roots for sub in ("audit", "audits", "archive"))
     return (base.startswith("archived-") or not base.endswith(EXTS) or bool(DATED.search(base))
-            or rel.startswith(("docs/audit/", ".claude/docs/audits/")))
+            or rel.startswith(skip))
 
 
-def doc_files(repo_dir):
-    """All files under docs/ and .claude/docs/, as repo-relative paths (sorted)."""
+def archive_target(rel, roots=DOCS_ROOTS):
+    """<docs>/<type>/x.md -> <docs>/archive/<type>/archived-x.md; <docs>/x.md -> <docs>/archive/archived-x.md."""
+    for r in sorted(roots, key=len, reverse=True):
+        if rel.startswith(r + "/"):
+            sub = os.path.dirname(os.path.relpath(rel, r))
+            return os.path.join(r, "archive", sub, "archived-" + os.path.basename(rel)) if sub else \
+                os.path.join(r, "archive", "archived-" + os.path.basename(rel))
+    return os.path.join(os.path.dirname(rel), "archived-" + os.path.basename(rel))
+
+
+def doc_files(repo_dir, roots=DOCS_ROOTS):
+    """All files under the docs roots, as repo-relative paths (sorted)."""
     out = []
-    for top in ("docs", os.path.join(".claude", "docs")):
+    for top in roots:
         for dirpath, dirnames, filenames in os.walk(os.path.join(repo_dir, top)):
             dirnames[:] = sorted(d for d in dirnames if d not in (".git", "node_modules"))
             for f in sorted(filenames):
@@ -91,15 +106,16 @@ def last_change(repo_dir, rel):
     return dt.datetime.fromtimestamp(os.path.getmtime(os.path.join(repo_dir, rel)), dt.timezone.utc)
 
 
-def scan(root, memory_dirs=(), old_days=14, now=None):
+def scan(root, memory_dirs=(), old_days=14, now=None, docs_roots=None):
+    roots = tuple(docs_roots) if docs_roots else DOCS_ROOTS
     now = now or dt.datetime.now(dt.timezone.utc)
     repos = repos_under(root)
     docs = []    # (repo, rel, abs) of the current documents: the scan targets
     corpus = []  # (label, text) of everything that may name or replace a document
     for r in repos:
         rd = os.path.join(root, r)
-        for rel in doc_files(rd):
-            if is_skipped(rel):
+        for rel in doc_files(rd, roots):
+            if is_skipped(rel, roots):
                 continue
             p = os.path.join(rd, rel)
             docs.append((r, rel, p))
@@ -154,7 +170,7 @@ def scan(root, memory_dirs=(), old_days=14, now=None):
                                 "root .md file or memory file names it")
 
         if signals:
-            cands.append({"repo": r, "path": rel, "signals": signals, "evidence": evidence,
+            cands.append({"repo": r, "path": rel, "target": archive_target(rel, roots), "signals": signals, "evidence": evidence,
                           "strength": "check" if signals == ["unreferenced"] else "strong",
                           "last_change": changed.isoformat(timespec="seconds")})
     return {"generated": now.isoformat(timespec="seconds"), "root": root, "old_days": old_days,
@@ -167,10 +183,12 @@ def main(argv=None):
     ap.add_argument("--old-days", type=int, default=14)
     ap.add_argument("--memory-dir", action="append",
                     help="memory folder(s) with .md files (default: ~/.claude/projects/*/memory)")
+    ap.add_argument("--docs-root", action="append",
+                    help="docs folder relative to each repo; replaces the default detection (docs, .claude/docs)")
     a = ap.parse_args(argv)
     mem = a.memory_dir if a.memory_dir is not None else sorted(
         glob.glob(os.path.expanduser("~/.claude/projects/*/memory")))
-    json.dump(scan(a.root, mem, a.old_days), sys.stdout, indent=1, ensure_ascii=False)
+    json.dump(scan(a.root, mem, a.old_days, docs_roots=a.docs_root), sys.stdout, indent=1, ensure_ascii=False)
     print()
 
 

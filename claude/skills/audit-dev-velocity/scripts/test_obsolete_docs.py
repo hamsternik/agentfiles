@@ -155,6 +155,38 @@ class ScanTests(unittest.TestCase):
         write(os.path.join(wt, "docs/plans/p.md"), "Status: done\n", age_days=30)
         self.assertEqual(self.scan(), {})
 
+    def test_candidate_has_the_archive_target(self):
+        write(os.path.join(self.a, "docs/plans/old.md"), "Status: done\n", age_days=30)
+        write(os.path.join(self.a, "docs/flat.md"), "Status: done\n", age_days=30)
+        write(os.path.join(self.a, ".claude/docs/research/r.md"), "Status: done\n", age_days=30)
+        got = self.scan()
+        self.assertEqual(got[("repo-a", "docs/plans/old.md")]["target"], "docs/archive/plans/archived-old.md")
+        self.assertEqual(got[("repo-a", "docs/flat.md")]["target"], "docs/archive/archived-flat.md")
+        self.assertEqual(got[("repo-a", ".claude/docs/research/r.md")]["target"],
+                         ".claude/docs/archive/research/archived-r.md")
+
+    def test_archive_folder_is_skipped(self):
+        write(os.path.join(self.a, "docs/archive/plans/archived-old.md"), "Status: done\n", age_days=30)
+        write(os.path.join(self.a, ".claude/docs/archive/plans/old.md"), "Status: done\n", age_days=30)
+        self.assertEqual(self.scan(), {})
+
+    def test_docs_root_option_wins(self):
+        write(os.path.join(self.a, "docs/plans/old.md"), "Status: done\n", age_days=30)
+        write(os.path.join(self.a, ".claude/docs/research/r.md"), "Status: done\n", age_days=30)
+        res = obsolete_docs.scan(self.root, memory_dirs=[self.mem], old_days=14, docs_roots=["docs"])
+        self.assertEqual([c["path"] for c in res["candidates"]], ["docs/plans/old.md"])
+        res = obsolete_docs.scan(self.root, memory_dirs=[self.mem], old_days=14, docs_roots=[".claude/docs"])
+        self.assertEqual([c["path"] for c in res["candidates"]], [".claude/docs/research/r.md"])
+
+    def test_docs_root_cli_option(self):
+        write(os.path.join(self.a, "docs/plans/old.md"), "Status: done\n", age_days=30)
+        write(os.path.join(self.a, ".claude/docs/research/r.md"), "Status: done\n", age_days=30)
+        out = subprocess.run([sys.executable, os.path.join(HERE, "obsolete_docs.py"), "--root", self.root,
+                              "--memory-dir", self.mem, "--docs-root", "docs"],
+                             capture_output=True, text=True, check=True).stdout
+        import json
+        self.assertEqual([c["path"] for c in json.loads(out)["candidates"]], ["docs/plans/old.md"])
+
     def test_html_report_and_cli_json(self):
         write(os.path.join(self.a, "docs/reports/plan.html"),
               "<!doctype html><title>Plan</title><p>Status: done</p>\n")
