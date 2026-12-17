@@ -53,7 +53,9 @@ def git_state(cwd, default=DEFAULT):
     has_default = _git(cwd, "rev-parse", "--verify", "-q", default)[0] == 0
     how = merged_by(cwd, default) if has_default else None
     _, head = _git(cwd, "rev-parse", "HEAD")
-    return {"top": str(Path(top).resolve()), "branch": branch, "head": head, "dirty": bool(status), "ignored": ignored, "tracked": tracked, "untracked": untracked, "default": default,
+    listing = _git(cwd, "worktree", "list", "--porcelain")[1].split("\n\n")
+    locked = any(x.startswith(f"worktree {top}") and "\nlocked" in x for x in listing)
+    return {"top": str(Path(top).resolve()), "branch": branch, "head": head, "locked": locked, "dirty": bool(status), "ignored": ignored, "tracked": tracked, "untracked": untracked, "default": default,
             "has_default": has_default,
             "merged": how is not None, "merged_by": how,
             "linked": Path(gitdir).resolve() != Path(common).resolve(), "main": str(Path(common).resolve().parent)}
@@ -115,6 +117,8 @@ def remove_refusals(state, found):
     if state is None or not state["linked"]:
         return ["the session does not run in a linked worktree: nothing to remove"]
     out = []
+    if state["locked"]:
+        out.append(f"{state['top']} is a locked worktree: unlock it first (git worktree unlock)")
     if state["tracked"]:
         shown = ", ".join(state["tracked"][:5]) + (" …" if len(state["tracked"]) > 5 else "")
         out.append(f"{state['top']} has tracked changes: {shown}")
@@ -173,10 +177,18 @@ def _trash(p, err):
         print(f"watchdog.py: {p['trash_worktree']} is in use: {who}: nothing moved", file=err)
         return 1
     dest = _trash_target(p)
+    made = []
+    for folder in reversed([d for d in dest.parents if not d.exists()]):  # only the folders that we make
+        made.append(folder)
+        folder.mkdir()
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
         os.rename(p["trash_worktree"], dest)
     except OSError as e:
+        for folder in reversed(made):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
         print(f"watchdog.py: {p['trash_worktree']} was not moved to {dest}: {e}", file=err)
         return 1
     r = subprocess.run(["git", "-C", p["main"], "worktree", "prune"], text=True, capture_output=True)
@@ -201,6 +213,10 @@ def apply(p, err=None):
     for args in ((("worktree", "remove", p["remove_worktree"]),) if p.get("remove_worktree") else ()) + \
             ((("branch", "-D" if p.get("squash") else "-d", p["delete_branch"]),) if p.get("delete_branch") else ()):
         r = subprocess.run(["git", "-C", p["main"], *args], text=True, capture_output=True)
+        if r.returncode and p.get("trash_worktree") and args[0] == "branch":
+            print(f"watchdog.py: branch {p['delete_branch']} kept (git {' '.join(args)}: {r.stderr.strip()}); the folder "
+                  f"is in the Trash: pull main, then delete the branch", file=err)  # origin/main knows the work, the local main not yet
+            return 0
         if r.returncode:
             print(f"watchdog.py: git {' '.join(args)}: {r.stderr.strip()}", file=err)
             return r.returncode

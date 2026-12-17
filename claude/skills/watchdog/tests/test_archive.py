@@ -3,6 +3,7 @@
 (the owner's rule): refuse a watchdog, a dirty worktree, an unmerged branch, a missing origin/main; with --yes type
 /exit, wait for the pid, rename the window, remove the clean merged worktree and its branch (never --force), note the
 session done on the board. Without --yes: the dry run lists what would go."""
+import io
 import json
 import os
 import subprocess
@@ -446,6 +447,32 @@ class TestRemoveWorktree(ArchiveBase):
         self.assertNotEqual(archive.apply(plan), 0)
         self.assertTrue(self.wt.exists())
         self.assertIn("fix/x", git(self.main, "branch", "--list"))
+
+    def test_a_locked_worktree_is_refused(self):  # verifier gap 2: git worktree remove refuses it too
+        self.ready()
+        git(self.main, "worktree", "lock", str(self.wt))
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("locked", r.stderr)
+
+    def test_a_branch_that_the_local_main_does_not_know_as_merged_is_kept_with_a_note(self):  # verifier gap 1
+        import archive
+        self.worktree(merged=False)
+        git(self.wt, "push", "-q", "origin", "fix/x:main")  # origin/main has the work, the local main is behind
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        err = io.StringIO()
+        self.assertEqual(archive.apply(plan, err), 0)  # the folder is moved: that part is done
+        self.assertFalse(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+        self.assertIn("branch fix/x kept", err.getvalue())
+
+    def test_a_failed_move_leaves_no_empty_folders(self):  # verifier gap 4
+        import archive
+        self.worktree()
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.wt / "trash"), "proj", "20261217"))
+        self.assertNotEqual(archive.apply(plan), 0)  # the Trash inside the folder cannot hold it
+        self.assertFalse((self.wt / "trash").exists())
+        self.assertTrue(self.wt.exists())
 
     def test_apply_never_deletes_a_branch_that_moved(self):
         import archive
