@@ -1,7 +1,7 @@
 ---
 name: audit-dev-velocity
 description: Audit the owner's Claude Code work over a time window, find the bottlenecks that slowed velocity, and propose concrete improvements. Flags: `-daily` (last 24 h) or `-weekly` (last 7 days, the default). Reads all session transcripts under ~/.claude/projects, git state and memory; writes .claude/docs/audits/velocity-audit-<date>-<daily|weekly>.md (evidence) + .html (2-page summary with charts) in the project root and a short chat summary. Use when he asks "audit my work", "what slowed me down", "velocity audit", "daily/weekly review", or when the Friday scheduled task fires.
-argument-hint: "[-daily | -weekly]"
+argument-hint: "[-daily | -weekly] [--docs-root <path>]"
 ---
 
 # audit-dev-velocity
@@ -38,8 +38,12 @@ Arguments: `$ARGUMENTS`
 | `-weekly` (also `weekly`, `7d`) or no flag | last 7 days | `--days 7` | `-weekly` |
 
 - Any other flag → stop and tell the owner the two valid flags. Do not guess a window.
+  The one extra option is `--docs-root <path>` (relative to the repo, for example `docs`): it names the
+  docs folder, wins over the detection below, and goes to `obsolete_docs.py` too. A project prompt passes it
+  when its docs live elsewhere (the project CLAUDE.md says where). Without it, the detection stays the default.
 - Output root = the MAIN clone (`git rev-parse --git-common-dir`, its parent; fallback: the cwd). Folder: `.claude/docs/audits/`
-  (created if missing); where the repo has no `.claude/docs/` but has `docs/audit/`, use that. Files:
+  (created if missing); where the repo has no `.claude/docs/` but has `docs/audit/`, use that. With `--docs-root <root>`:
+  `<root>/audits/`, or `<root>/audit/` when that folder exists already. Files:
   `.claude/docs/audits/velocity-audit-<YYYY-MM-DD>-<daily|weekly>.md` and `.html`. Use the local date
   of the window end. The suffix keeps a daily and a weekly audit of one day apart.
 - Trend comparison (step 3.4) uses the previous audit of the same mode.
@@ -119,15 +123,15 @@ a proposal that repeats an open proposal of the last audit as "repeat".
 Rule "Obsolete documents" in `~/Developer/_work/CLAUDE.md`: this audit is the only place that finds
 candidates. Never rename a file in the audit run itself.
 
-1. Run `python3 scripts/obsolete_docs.py > <scratch>/obsolete.json` (read-only; scans `.claude/docs/**` and `docs/**` of
-   every git repo directly under `~/Developer/_work`; skips linked worktrees, `archived-*` files and
-   dated records). Signals: `replaced` and `self_marked` = strong; `unreferenced` alone = check.
+1. Run `python3 scripts/obsolete_docs.py [--docs-root <root>] > <scratch>/obsolete.json` (read-only; scans `.claude/docs/**` and `docs/**` of
+   every git repo directly under `~/Developer/_work`, or only `<root>` with the option; skips linked worktrees, `archived-*` files,
+   `<docs>/archive/` and dated records). Each candidate has a `target`: `<docs>/archive/<type>/archived-<name>`. Signals: `replaced` and `self_marked` = strong; `unreferenced` alone = check.
 2. Read each candidate: its first lines and, for `replaced`, the successor named in the evidence.
    Drop a false signal and say why in one line.
 3. Write the section "Obsolete documents" in the `.md`: a table (repo/path, signal, evidence,
-   proposed first line `> Archived <YYYY-MM-DD>: <reason>. Current: <path or link>.`).
-4. On the owner's confirmation only (per file): rename to `archived-<name>` in the same folder
-   (`git mv`, or `mv` for an untracked file), add the first line (an HTML comment in `.html`),
+   proposed `target` path, proposed first line `> Archived <YYYY-MM-DD>: <reason>. Current: <path or link>.`).
+4. On the owner's confirmation only (per file): move the file to its `target`
+   `<docs>/archive/<type>/archived-<name>` (`git mv`, or `mv` for an untracked file; create the folder), add the first line (an HTML comment in `.html`),
    fix the path text of the links in the repo, and make one commit per repo
    ("Archive obsolete docs: …") after the repo's tests pass.
 
