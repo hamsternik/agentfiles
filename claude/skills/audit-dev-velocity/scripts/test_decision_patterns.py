@@ -1,0 +1,122 @@
+import datetime as dt
+import unittest
+
+import decision_patterns as dp
+
+TODAY = dt.date(2026, 12, 17)
+
+
+def row(i, title, status, opened="2026-12-15 10:00 UTC"):
+    return {"id": i, "title": title, "item": "**%s** — x" % title, "status": status,
+            "opened": opened, "default": "none"}
+
+
+class KindTest(unittest.TestCase):
+    def test_kinds(self):
+        cases = {
+            "Archive session 5a1b2c3d?": "archive",
+            "Retire the watchdog tab": "archive",
+            "Push the fix to origin?": "push-merge",
+            "Merge fix/foo into main": "push-merge",
+            "Commit the docs change?": "commit",
+            "Install jq via brew": "install-tool",
+            "Upgrade the tool to 2.1": "install-tool",
+            "Add a rule to CLAUDE.md": "rule-text",
+            "Start a session for the audit": "start-session",
+            "Remove worktree wt-a": "worktree-cleanup",
+            "Close the obsolete row": "close-row",
+            "Something odd": "other",
+        }
+        for text, kind in cases.items():
+            self.assertEqual(dp.kind_of(text), kind, text)
+
+
+class AnswerTest(unittest.TestCase):
+    def test_classes(self):
+        self.assertEqual(dp.answer_class("decided 2026-12-15: yes, merge and push"), "yes")
+        self.assertEqual(dp.answer_class("decided 2026-12-16: lgtm"), "yes")
+        self.assertEqual(dp.answer_class("decided 2026-12-16: no, leave it"), "no")
+        self.assertEqual(dp.answer_class("default taken 2026-12-16 10:00 UTC: wait"), "default")
+        self.assertEqual(dp.answer_class("open"), None)
+        self.assertEqual(dp.answer_class("dropped"), None)
+
+
+class CollectTest(unittest.TestCase):
+    def test_queue_rows(self):
+        rows = [row("D01", "Push the fix?", "decided 2026-12-15: yes"),
+                row("D02", "Open row", "open")]
+        got = dp.from_queue(rows, "proj")
+        self.assertEqual(len(got), 1)
+        d = got[0]
+        self.assertEqual((d["id"], d["kind"], d["answer"], d["date"], d["source"]),
+                         ("proj/D01", "push-merge", "yes", "2026-12-15", "queue"))
+
+    def test_chat_answer(self):
+        recs = [("2026-12-16", "yes, archive 5a1b2c3d"), ("2026-12-16", "hello there how are you"),
+                ("2026-12-16", "go ahead D06 push it"), ("2026-12-16", "x" * 500)]
+        got = dp.from_chat(recs)
+        self.assertEqual([(d["kind"], d["answer"]) for d in got],
+                         [("archive", "yes"), ("push-merge", "yes")])
+        self.assertTrue(all(d["source"] == "chat" for d in got))
+
+
+def dec(i, kind, ans, date, key=None):
+    return {"id": i, "kind": kind, "answer": ans, "date": date, "source": "queue",
+            "key": key or kind, "text": "t " + i}
+
+
+class GroupTest(unittest.TestCase):
+    def test_proposal_needs_three_and_no_counter(self):
+        ds = [dec("a", "archive", "yes", "2026-12-12"), dec("b", "archive", "yes", "2026-12-13"),
+              dec("c", "archive", "yes", "2026-12-15")]
+        r = dp.build(ds, TODAY, 7, [])
+        self.assertEqual(len(r["proposals"]), 1)
+        p = r["proposals"][0]
+        self.assertEqual((p["kind"], p["answer"], p["count"], p["counter_examples"]), ("archive", "yes", 3, []))
+        self.assertEqual(p["layer"], "memory")
+        self.assertEqual(r["watch"], [])
+
+    def test_counter_example_in_30_days_makes_watch(self):
+        ds = [dec("a", "push-merge", "yes", "2026-12-12"), dec("b", "push-merge", "yes", "2026-12-13"),
+              dec("c", "push-merge", "yes", "2026-12-15"), dec("z", "push-merge", "no", "2026-11-25")]
+        r = dp.build(ds, TODAY, 7, [])
+        self.assertEqual(r["proposals"], [])
+        self.assertEqual(len(r["watch"]), 1)
+        self.assertEqual(r["watch"][0]["counter_examples"], ["z"])
+
+    def test_old_counter_example_ignored(self):
+        ds = [dec("a", "commit", "yes", "2026-12-12"), dec("b", "commit", "yes", "2026-12-13"),
+              dec("c", "commit", "yes", "2026-12-15"), dec("z", "commit", "no", "2026-10-01")]
+        self.assertEqual(len(dp.build(ds, TODAY, 7, [])["proposals"]), 1)
+
+    def test_two_is_watch_and_out_of_window_not_counted(self):
+        ds = [dec("a", "commit", "yes", "2026-12-12"), dec("b", "commit", "yes", "2026-12-13"),
+              dec("c", "commit", "yes", "2026-12-01")]
+        r = dp.build(ds, TODAY, 7, [])
+        self.assertEqual(r["proposals"], [])
+        self.assertEqual(r["watch"][0]["count"], 2)
+
+    def test_single_is_dropped(self):
+        self.assertEqual(dp.build([dec("a", "commit", "yes", "2026-12-12")], TODAY, 7, [])["watch"], [])
+
+    def test_other_kind_groups_by_key(self):
+        ds = [dec("a", "other", "yes", "2026-12-12", "foo bar"), dec("b", "other", "yes", "2026-12-13", "foo bar"),
+              dec("c", "other", "yes", "2026-12-14", "baz qux")]
+        r = dp.build(ds, TODAY, 7, [])
+        self.assertEqual(len(r["watch"]), 1)
+        self.assertEqual(r["watch"][0]["key"], "foo bar")
+
+    def test_possibly_covered_by_rule(self):
+        ds = [dec("a", "archive", "yes", "2026-12-12"), dec("b", "archive", "yes", "2026-12-13"),
+              dec("c", "archive", "yes", "2026-12-15")]
+        r = dp.build(ds, TODAY, 7, ["- Always archive a done session after the merge."])
+        self.assertEqual(r["proposals"][0]["covered_by"], ["- Always archive a done session after the merge."])
+
+
+class KeyTest(unittest.TestCase):
+    def test_normalize(self):
+        self.assertEqual(dp.norm_key("Merge D12 5a1b2c3d fix/foo-bar now?"), dp.norm_key("Merge D99 aaaaaaaa fix/baz now?"))
+
+
+if __name__ == "__main__":
+    unittest.main()

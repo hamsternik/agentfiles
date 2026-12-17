@@ -133,11 +133,34 @@ candidates. Never rename a file in the audit run itself.
 
 Tests of the script: `python3 -m unittest test_obsolete_docs.py` (in `scripts/`).
 
+## 5.2 Standing rules (proposed)
+
+The owner repeats the same choices. This step finds them. It applies nothing; the owner approves each rule.
+
+1. Run `python3 scripts/decision_patterns.py --days 7 --out <scratch>/patterns.json` (`--days 1` in daily mode).
+   Inputs (read-only): every project queue (`dqueue list --all --json`; `--fresh --ssh slave` first, for the
+   queue that lives on the slave), the owner's plain chat answers in the transcripts ("yes, archive X";
+   user turns only, at most 200 characters), and the existing rules (`~/.claude/CLAUDE.md`, project
+   `CLAUDE.md` files, watchdog `rules.md`, memory files).
+2. The script groups decisions by a fixed kind (archive, commit, push-merge, install-tool, rule-text,
+   start-session, worktree-cleanup, close-row; found by keywords). The rest group by a normalized title head.
+3. Threshold: at least 3 identical answers in the window and 0 counter-examples (other yes/no answer to the same
+   kind) in the last 30 days = a proposal. At least 2 answers, or a counter-example = "watch". A default
+   taken is not an owner answer and never counts as a counter-example.
+4. Read each proposal. Check its counter-examples and its `covered_by` lines (a rule may exist already).
+   Drop a false match with one line of reason.
+5. Write the section "Standing rules (proposed)" in the `.md`: per proposal the rule text (one line, ASD-STE100),
+   the evidence (D-ids, dated quotes), the count, the counter-examples (0), the confidence, the layer
+   (test, lint/CI, rule text, memory; the inverse pyramid) and the file where it would go. Then a list
+   "Watch". The `.html` gets a short block: the count and at most 3 rules.
+
+Tests: `python3 -m unittest test_decision_patterns.py` (in `scripts/`).
+
 ## 6. Write the files
 
 **Markdown** (`.md`): the full evidence. Sections: Verdict, Window and totals (table), Findings
 by category (table each: number, sessions, cause), Proposals (table), Trend vs last audit,
-Method and limits, Obsolete documents (weekly only, step 5.1), Open questions. No length limit.
+Method and limits, Obsolete documents (weekly only, step 5.1), Standing rules (step 5.2), Open questions. No length limit.
 
 **HTML** (`.html`): the 2-page summary. Obey the org report rules of
 `~/Developer/_work/CLAUDE.md` when the project is under `_work` (draft: max 2 A4 pages, max
