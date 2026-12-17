@@ -25,13 +25,16 @@ KINDS = [
     ("worktree-cleanup", r"worktree|\.worktrees|clean[- ]?up"),
     ("close-row", r"obsolete|close (the )?(row|decision)|drop (the )?row"),
     ("rule-text", r"claude\.md|\brules?\b|standing|memory (file|rule)"),
-    ("install-tool", r"\binstall|\bupgrade|\bbrew\b|\bcask\b|\bformula\b"),
+    # A tool install only: a bare "install" is mostly an app install on a device (precision first).
+    ("install-tool", r"\bbrew\b|\bcask\b|\bformula\b|\bhomebrew\b"
+                     r"|\b(?:install|upgrade)\w*\b[^.\n]{0,30}\b(?:tool|package|cli|version)\b"),
     ("push-merge", r"\bpush|\bmerge"),
     ("commit", r"\bcommit"),
     ("archive", r"archiv|\bretire"),
     ("start-session", r"start (a |the )?(new )?session|new session|\bspawn"),
 ]
 KIND_RE = [(k, re.compile(p, re.I)) for k, p in KINDS]
+DEVICE = re.compile(r"devicectl|testflight|\b(?:iphone|ipad|phone|device|simulator)\b", re.I)
 LAYER = {
     "archive": ("memory", "memory file archive-removes-worktree style note"),
     "worktree-cleanup": ("code/test", "the archive script plus a stub test"),
@@ -50,6 +53,8 @@ STOP = set("the a an to of for in on and or is it this that with now please agai
 
 def kind_of(text):
     for k, rx in KIND_RE:
+        if k == "install-tool" and DEVICE.search(text or ""):
+            continue
         if rx.search(text or ""):
             return k
     return "other"
