@@ -754,7 +754,9 @@ def cmd_archive(a):
     cleanup = None
     if a.remove_worktree:  # the owner's clean-up step (rules.md rule 12): the folder goes to the Trash
         found = archive.users(state["top"], archive.family(target["pid"])) if state and state["linked"] else []
-        why = archive.remove_refusals(state, found)
+        trash_root = os.environ.get("WATCHDOG_TRASH") or os.path.expanduser("~/.Trash")
+        folder = (Path(trash_root) / f"{Path(state['main']).name}-worktrees-{_now().strftime('%Y%m%d')}") if state else None
+        why = archive.remove_refusals(state, found, str(folder) if folder else None)  # before the /exit: nothing half done
         cleanup = {"worktree": state["top"], "branch": state["branch"], "merged_by": state["merged_by"],
                    "tracked": state["tracked"], "untracked": state["untracked"], "ignored": state["ignored"],
                    "users": found or []} if state else {}

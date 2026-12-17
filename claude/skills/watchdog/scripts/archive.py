@@ -54,7 +54,8 @@ def git_state(cwd, default=DEFAULT):
     how = merged_by(cwd, default) if has_default else None
     _, head = _git(cwd, "rev-parse", "HEAD")
     listing = _git(cwd, "worktree", "list", "--porcelain")[1].split("\n\n")
-    locked = any(x.startswith(f"worktree {top}") and "\nlocked" in x for x in listing)
+    locked = any(Path(x.split("\n", 1)[0][len("worktree "):]).resolve() == Path(top).resolve() and "\nlocked" in x
+                 for x in listing if x.startswith("worktree "))  # the exact path: wt is not wt2
     return {"top": str(Path(top).resolve()), "branch": branch, "head": head, "locked": locked, "dirty": bool(status), "ignored": ignored, "tracked": tracked, "untracked": untracked, "default": default,
             "has_default": has_default,
             "merged": how is not None, "merged_by": how,
@@ -111,7 +112,25 @@ def users(path, allowed=()):
     return [{"pid": p, "command": c} for p, c in sorted(found.items()) if p not in skip]
 
 
-def remove_refusals(state, found):
+def trash_problem(trash_dir, worktree):
+    """Why the folder cannot be moved into trash_dir (None: it can). Nothing is created: the nearest folder that
+    exists must be writable, on the same volume as the worktree (one rename: no copy), and not inside the worktree."""
+    folder = Path(trash_dir)
+    if Path(worktree).resolve() in (folder.resolve(), *folder.resolve().parents):
+        return f"the Trash folder {trash_dir} is inside the worktree {worktree}"
+    near = folder
+    while not near.exists() and near != near.parent:
+        near = near.parent
+    if not near.is_dir():
+        return f"the Trash folder {trash_dir} cannot be made: {near} is not a folder"
+    if not os.access(near, os.W_OK | os.X_OK):
+        return f"the Trash folder {trash_dir} cannot be made: {near} is not writable"
+    if os.stat(near).st_dev != os.stat(worktree).st_dev:
+        return f"the Trash folder {trash_dir} is on another volume than {worktree}: the move would copy"
+    return None
+
+
+def remove_refusals(state, found, trash_dir=None):
     """The reasons not to move the worktree to the Trash (--remove-worktree). Untracked and ignored files do not refuse:
     they go to the Trash with the folder. found: users() of the folder."""
     if state is None or not state["linked"]:
@@ -126,6 +145,9 @@ def remove_refusals(state, found):
         out.append(f"{state['default']} is not known in {state['top']}: cannot tell whether the work is merged")
     elif not state["merged"]:
         out.append(f"branch {state['branch']} is not merged into {state['default']} ({state['top']})")
+    why = trash_problem(trash_dir, state["top"]) if trash_dir else None
+    if why:
+        out.append(why)
     if found is None:
         out.append(f"lsof could not tell who uses {state['top']}")
     for u in found or []:
