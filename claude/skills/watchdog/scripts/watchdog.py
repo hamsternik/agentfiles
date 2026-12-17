@@ -58,9 +58,11 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
   ready    --session ID
            mark a successor ready (only then may the old session be archived)
-  archive  --session ID [--caller ID] [--verify] [FRONT-END] [--yes]      (`retire` is its alias)
+  archive  --session ID [--caller ID] [--verify] [--keep-worktree] [FRONT-END] [--yes]   (`retire` is its alias)
            archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
-           its branch is not merged into origin/main, or another live session shares the worktree (no --force);
+           its branch is not merged into origin/main (a squash merge counts: same tree as a commit of origin/main,
+           or `git cherry` shows no patch left), or another live session shares the worktree (no --force);
+           --keep-worktree: only end the session (no git check, the worktree and branch stay, the board says done);
            --yes types /exit, waits for the pid, renames the window archived-<label>, removes the clean merged
            worktree and branch, notes the session done on the board. A WATCHDOG session (its successor is ready):
            the hand-off. Archived: a session of any title by its recorded successor (--caller); with no record, a
@@ -737,8 +739,10 @@ def cmd_archive(a):
                 or not name.strip() or name.lower().startswith(("deprecated ", "moved to"))
                 or bool(recorded_successors(a.session)))
     if hand_off:  # a watchdog, or a session with a recorded successor: the hand-off steps (ready successor, /exit)
+        if a.keep_worktree:
+            return _err("--keep-worktree is for a work session; a hand-off has no worktree to keep", 2)
         return cmd_retire(a)
-    state = archive.git_state(target.get("cwd"))
+    state = None if a.keep_worktree else archive.git_state(target.get("cwd"))  # kept: no git check, no removal
     why = archive.refusals(state)
     if state and state["linked"]:  # another live session in the same worktree would lose its folder
         for d in live_entries():
@@ -750,7 +754,8 @@ def cmd_archive(a):
     gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
     data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": name, "type": ["/exit"],
             "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")}, "_plan": gone}
-    steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone)])
+    steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone),
+                            *(["the worktree stays (--keep-worktree)"] if a.keep_worktree else [])])
     data_out = {k: v for k, v in data.items() if k != "_plan"}
     _out(a, data_out, f"archive {name} (pid {target['pid']}): {steps_text}")
     a.decision = data
@@ -1045,6 +1050,7 @@ def main(argv=None):
     p.add_argument("--session", required=True)
     p.add_argument("--caller")
     p.add_argument("--verify", action="store_true")
+    p.add_argument("--keep-worktree", action="store_true", help="end the session only: no git check, worktree stays")
     _frontend(p, retire=True)
     p = add("init")
     p.add_argument("--local", action="store_true", help="hide the project part in the repo's git exclude file")

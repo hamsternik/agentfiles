@@ -339,6 +339,7 @@ class TestBash(Watchdog):
             "cat > .claude/docs/prompts/archive-double-prefix-prompt-20261215.md <<'EOF'\nbody\nEOF",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex --yes",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex",
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py archive --session 39f9edea --keep-worktree --frontend rex --yes",
         ], lambda r, c: self.assertPass(r, c))
 
     def test_bypasses_found_by_the_verifier_are_refused(self):  # the independent verify of 2026-12-15
