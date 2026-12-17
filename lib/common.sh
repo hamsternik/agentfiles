@@ -194,6 +194,7 @@ install_watchdog_skill() {
   local skills="$HOME/.claude/skills" old="$HOME/.claude/skills/start-project-watchdog"
   run mkdir -p "$skills"
   link_ours "$AF_ROOT/claude/skills/watchdog" "$skills/watchdog"
+  link_ours "$AF_ROOT/claude/skills/audit-dev-velocity" "$skills/audit-dev-velocity"
   if [[ -L "$old" && "$(readlink "$old")" == "$AF_ROOT/claude/skills/start-project-watchdog" ]]; then
     run rm "$old"
     [[ "$AF_DRY_RUN" == 1 ]] || ok "Removed the old link $old (skill watchdog replaces start-project-watchdog)"
