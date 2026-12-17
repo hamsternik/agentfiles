@@ -52,16 +52,11 @@ class ArchiveBase(Base):
         if dirty:
             (self.wt / "c.txt").write_text("c\n")
 
-    def squash_merged(self, same_tree=True):
-        """The work of fix/x reached origin/main as ONE new commit (a squash merge), not as the branch commits.
-        same_tree: main has nothing else after the branch; else another commit follows (the trees differ)."""
+    def squash_merged(self):
+        """The work of fix/x reached origin/main as ONE new commit (a squash merge), not as the branch commits."""
         self.worktree(merged=False)
         git(self.main, "merge", "-q", "--squash", "fix/x")
         git(self.main, "commit", "-qm", "work (#98)")
-        if not same_tree:
-            (self.main / "later.txt").write_text("later\n")
-            git(self.main, "add", ".")
-            git(self.main, "commit", "-qm", "later")
         git(self.main, "push", "-q", "origin", "main")
 
     def entry(self, sid, name, cwd, pid=None):
@@ -221,6 +216,17 @@ class TestSquashMerge(ArchiveBase):
         r = self.archive()
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("not merged", r.stderr)
+
+    def test_a_commit_made_after_the_check_is_never_lost(self):  # verifier gap 1: -D must not drop an unchecked commit
+        import archive
+        self.squash_merged()
+        plan = archive.plan(archive.git_state(self.wt))
+        (self.wt / "late.txt").write_text("late\n")
+        git(self.wt, "add", ".")
+        git(self.wt, "commit", "-qm", "late")
+        self.assertNotEqual(archive.apply(plan), 0)
+        self.assertTrue(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
 
     def test_apply_removes_a_squash_merged_worktree_and_its_branch(self):
         import archive

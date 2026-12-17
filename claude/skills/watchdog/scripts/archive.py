@@ -48,7 +48,8 @@ def git_state(cwd, default=DEFAULT):
     status = "\n".join(x for x in lines if not x.startswith("!! "))
     has_default = _git(cwd, "rev-parse", "--verify", "-q", default)[0] == 0
     how = merged_by(cwd, default) if has_default else None
-    return {"top": str(Path(top).resolve()), "branch": branch, "dirty": bool(status), "ignored": ignored, "default": default,
+    _, head = _git(cwd, "rev-parse", "HEAD")
+    return {"top": str(Path(top).resolve()), "branch": branch, "head": head, "dirty": bool(status), "ignored": ignored, "default": default,
             "has_default": has_default,
             "merged": how is not None, "merged_by": how,
             "linked": Path(gitdir).resolve() != Path(common).resolve(), "main": str(Path(common).resolve().parent)}
@@ -76,6 +77,7 @@ def plan(state):
     linked = bool(state and state["linked"])
     return {"remove_worktree": state["top"] if linked else None,
             "delete_branch": state["branch"] if linked and state["branch"] not in KEEP else None,
+            "head": state["head"],  # the commit that was checked: apply deletes nothing else
             "squash": state["merged_by"] in ("tree", "patch"),  # git branch -d cannot see a squash merge: -D, after the check
             "main": state["main"] if linked else None}
 
@@ -90,7 +92,14 @@ def describe(p):
 
 
 def apply(p, err=None):
-    """Run the plan. Returns 0, or the code of the first git command that refused (nothing is forced)."""
+    """Run the plan. Returns 0, or the code of the first git command that refused (nothing is forced). A branch that
+    moved since the check (a new commit) stops the plan before anything is removed."""
+    if p.get("delete_branch") and p.get("head"):
+        tip = _git(p["main"], "rev-parse", f"refs/heads/{p['delete_branch']}")[1]
+        if tip != p["head"]:
+            print(f"watchdog.py: branch {p['delete_branch']} moved after the check ({p['head'][:8]} -> {tip[:8]}): "
+                  f"nothing removed", file=err)
+            return 1
     for args in ((("worktree", "remove", p["remove_worktree"]),) if p.get("remove_worktree") else ()) + \
             ((("branch", "-D" if p.get("squash") else "-d", p["delete_branch"]),) if p.get("delete_branch") else ()):
         r = subprocess.run(["git", "-C", p["main"], *args], text=True, capture_output=True)
