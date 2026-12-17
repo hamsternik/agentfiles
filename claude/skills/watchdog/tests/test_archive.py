@@ -455,6 +455,35 @@ class TestRemoveWorktree(ArchiveBase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("locked", r.stderr)
 
+    def test_a_locked_sibling_does_not_lock_this_worktree(self):  # follow-up 1: exact path, not a prefix (wt vs wt2)
+        self.ready()
+        git(self.main, "worktree", "add", "-q", "-b", "fix/y", str(self.root / "wt2"))
+        git(self.main, "worktree", "lock", str(self.root / "wt2"))
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_trash_that_cannot_be_written_is_refused_before_the_exit(self):  # follow-up 2
+        self.ready()
+        ro = self.root / "ro"
+        ro.mkdir()
+        ro.chmod(0o500)
+        self.addCleanup(lambda: ro.chmod(0o700) if ro.exists() else None)
+        for trash in (ro / "Trash", self.root / "afile" / "Trash"):
+            (self.root / "afile").write_text("x\n")
+            self.env["WATCHDOG_TRASH"] = str(trash)
+            for extra in ((), ("--yes",)):
+                with self.subTest(trash=str(trash), extra=extra):
+                    r = self.archive("--remove-worktree", *extra)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("Trash", r.stderr)
+                    self.assertTrue(self.wt.exists())
+        self.assertFalse((ro / "Trash").exists())
+
+    def test_a_trash_that_does_not_exist_yet_is_fine_when_its_parent_is_writable(self):
+        self.ready()
+        self.assertEqual(self.archive("--remove-worktree").returncode, 0)
+        self.assertFalse(self.trash.exists())  # the check creates nothing
+
     def test_a_branch_that_the_local_main_does_not_know_as_merged_is_kept_with_a_note(self):  # verifier gap 1
         import archive
         self.worktree(merged=False)
