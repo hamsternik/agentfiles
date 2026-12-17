@@ -27,14 +27,14 @@ KINDS = [
     ("rule-text", r"claude\.md|\brules?\b|standing|memory (file|rule)"),
     # A tool install only: a bare "install" is mostly an app install on a device (precision first).
     ("install-tool", r"\bbrew\b|\bcask\b|\bformula\b|\bhomebrew\b"
-                     r"|\b(?:install|upgrade)\w*\s+(?:the\s+)?(?:tool|cli|package|version)\b"),
+                     r"|\b(?:install|upgrade)\w*\s+(?:the\s+)?(?:tool|cli)\b"),
     ("push-merge", r"\bpush|\bmerge"),
     ("commit", r"\bcommit"),
     ("archive", r"archiv|\bretire"),
     ("start-session", r"start (a |the )?(new )?session|new session|\bspawn"),
 ]
 KIND_RE = [(k, re.compile(p, re.I)) for k, p in KINDS]
-DEVICE = re.compile(r"devicectl|testflight|\b(?:iphone|ipad|phone|device|simulator)\b", re.I)
+DEVICE = re.compile(r"devicectl|testflight|\b(?:iphone|ipad|phone|device|simulator|watch|app|build|slave|master|mac)\b", re.I)
 LAYER = {
     "archive": ("memory", "memory file archive-removes-worktree style note"),
     "worktree-cleanup": ("code/test", "the archive script plus a stub test"),

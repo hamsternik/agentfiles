@@ -46,7 +46,17 @@ class InstallKindTest(unittest.TestCase):
                      "install the project's package on the slave",
                      "install on the Mac the new version of the app",
                      "ok, install after the tool run finishes",
-                     "yes, install and run the version check"]:
+                     "yes, install and run the version check",
+                     "yes, install the version 2 build on the slave",
+                     "go ahead, install the cli app on the slave",
+                     "install the package on the mac mini and run it",
+                     "install the package after merge",
+                     "upgrade the package on the slave then run the app",
+                     "upgrade the version of the app",
+                     "install the package version on the Apple Watch",
+                     "install the tool on the watch",
+                     "install the app via brew cask on the slave",
+                     "brew install the app"]:
             self.assertNotEqual(dp.kind_of(text), "install-tool", text)
 
     def test_tool_installs_still_match(self):
