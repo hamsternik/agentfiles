@@ -30,21 +30,71 @@ class RexError(RuntimeError):
         self.code = code
 
 
-# --format=vt: a suggestion in an empty box is dim (SGR 2), maybe with an inverse cursor on its first letter
+# --format=vt: Claude Code writes grey text in the box itself: a placeholder is dim (SGR 2, maybe with an inverse cursor
+# on its first letter); a prompt suggestion has the foreground colour of the hint line below the box ("(shift+tab to
+# cycle)"). Typed text has no colour code. The colour is read from the hint line, never fixed: a theme can change it.
 _GHOST = re.compile(r"(?:\x1b\[7m.(?:\x1b\[[0-9;]*m)*)?\x1b\[(?:0;)?2m[^\x1b\r\n]*")
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _SKIP = re.compile(r"\x1b\[(\d*)C")  # cursor right: the capture writes spaces so
+_TOKEN = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])|(.)", re.S)
+HINTS = ("(shift+tab to cycle)", "? for shortcuts", "esc to interrupt")  # the hint line: its colour is the grey one
+PROMPT = "❯"
+
+
+def _foreground(params, fg):
+    """The foreground colour after one SGR sequence: None (default), or a key such as "2;95;95;95" or "5;244"."""
+    p = [int(x) if x.isdigit() else 0 for x in params.split(";")] if params else [0]
+    i = 0
+    while i < len(p):
+        c = p[i]
+        if c in (0, 39):
+            fg = None
+        elif c == 38 and i + 1 < len(p) and p[i + 1] in (2, 5):
+            n = 4 if p[i + 1] == 2 else 2
+            fg = ";".join(str(x) for x in p[i + 1:i + 1 + n])
+            i += n
+        elif 30 <= c <= 37 or 90 <= c <= 97:
+            fg = str(c)
+        i += 1
+    return fg
+
+
+def _cells(screen):
+    """The screen as lines of (foreground colour, character)."""
+    lines, line, fg = [], [], None
+    for m in _TOKEN.finditer(screen):
+        if m.group(3) is None:
+            if m.group(2) == "m":
+                fg = _foreground(m.group(1), fg)
+        elif m.group(3) == "\n":
+            lines.append(line)
+            line = []
+        elif m.group(3) != "\r":
+            line.append((fg, m.group(3)))
+    return [*lines, line]
 
 
 def input_text(screen):
-    """The text in Claude Code's input box (between the last two rule lines, after "❯"), or None when none shows."""
-    screen = _SKIP.sub(lambda m: " " * int(m.group(1) or 1), screen)
-    lines = [_ANSI.sub("", _GHOST.sub("", x)).strip() for x in screen.split("\n")]
-    rules = [i for i, x in enumerate(lines) if x.startswith("───") and x.endswith("─")]
+    """The text in Claude Code's input box (between the last two rule lines, after "❯"), or None when none shows. Grey
+    text that Claude Code wrote (a placeholder, a prompt suggestion) is not text. An unknown colour is text: when no
+    hint line shows, only SGR 2 is ignored."""
+    screen = _GHOST.sub("", _SKIP.sub(lambda m: " " * int(m.group(1) or 1), screen))
+    cells = _cells(screen)
+    plain = ["".join(ch for _, ch in x).strip() for x in cells]
+    rules = [i for i, x in enumerate(plain) if x.startswith("───") and x.endswith("─")]
     if len(rules) < 2:
         return None
-    box = lines[rules[-2] + 1:rules[-1]]
-    if not box or not box[0].startswith("❯"):
+    grey = None  # the colour of the hint line below the box
+    for x in cells[rules[-1] + 1:]:
+        line = "".join(ch for _, ch in x)
+        at = next((line.find(h) for h in HINTS if h in line), -1)
+        if at >= 0:
+            grey = x[at][0]
+            break
+    box = []
+    for x in cells[rules[-2] + 1:rules[-1]]:
+        keep_prompt = not box
+        box.append("".join(ch for fg, ch in x if grey is None or fg != grey or (keep_prompt and ch == PROMPT)).strip())
+    if not box or not box[0].startswith(PROMPT):
         return None
     return "\n".join([box[0][1:], *box[1:]]).strip()
 
