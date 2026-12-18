@@ -50,7 +50,7 @@ backed_up() {  # one backup holds the file as it was before the step
   for f in "$1/$local_settings".bak-*; do cmp -s "$f" "$tmp/p2.original" && return 0; done
   return 1
 }
-git_hides_settings() { ! git -C "$1" status --porcelain --untracked-files=all | grep -q 'settings\.local\.json'; }
+git_hides_settings() { ! grep -q 'settings\.local\.json' <<<"$(git -C "$1" status --porcelain --untracked-files=all)"; }
 
 link="home/.claude/skills/watchdog"
 src="$repo/claude/skills/watchdog"
@@ -63,6 +63,8 @@ pv_link="home/.claude/skills/pipelinev2"
 pv_skill_src="$repo/tools/pipelinev2/skills/pipelinev2"
 pv_bin_src="$repo/tools/pipelinev2/skills/pipelinev2/scripts/bin/pipelinev2"
 pv_bin="home/.local/bin/pipelinev2"
+av_link="home/.claude/skills/audit-dev-velocity"
+av_src="$repo/claude/skills/audit-dev-velocity"
 
 fake_root() {  # $tmp/root: this clone through links, with no tools/ (no dqueue)
   local e
@@ -84,8 +86,11 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   check "$file: links the dqueue CLI"            links_to "$tmp/$dq_bin" "$dq_bin_src"
   check "$file: links the pipelinev2 skill"      links_to "$tmp/$pv_link" "$pv_skill_src"
   check "$file: links the pipelinev2 CLI"        links_to "$tmp/$pv_bin" "$pv_bin_src"
+  check "$file: links the audit-dev-velocity skill" links_to "$tmp/$av_link" "$av_src"
   step "$file"
   check "$file: a second run exits 0"            [ "$rc" = 0 ]
+  check "$file: a second run keeps the audit-dev-velocity link" links_to "$tmp/$av_link" "$av_src"
+  check "$file: ... and says already linked"     grep -q "audit-dev-velocity already linked" <<<"$out"
   check "$file: a second run keeps the link"     links_to "$tmp/$link" "$src"
   check "$file: a second run keeps the dqueue CLI" links_to "$tmp/$dq_bin" "$dq_bin_src"
   check "$file: a second run keeps the pipelinev2 CLI" links_to "$tmp/$pv_bin" "$pv_bin_src"
@@ -105,6 +110,14 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   ln -s "/elsewhere/dqueue" "$tmp/$dq_bin"
   step "$file"
   check "$file: a foreign dqueue CLI link stays" links_to "$tmp/$dq_bin" "/elsewhere/dqueue"
+  rm -rf "$tmp"
+
+  # a foreign audit-dev-velocity folder stays, with a warning
+  setup
+  mkdir -p "$tmp/$av_link"
+  step "$file"
+  check "$file: a foreign audit skill folder is kept" [ -d "$tmp/$av_link" -a ! -L "$tmp/$av_link" ]
+  check "$file: ... with a warning"              grep -q "not ours" <<<"$out"
   rm -rf "$tmp"
 
   # a clone with no dqueue: the step skips it with no error
@@ -144,6 +157,7 @@ for file in roles/master/steps/70-watchdog.sh roles/slave/steps/87-watchdog.sh; 
   step "$file" AF_DRY_RUN=1
   check "$file: dry-run: no new link"            [ ! -e "$tmp/$link" -a ! -L "$tmp/$link" ]
   check "$file: dry-run: the old link stays"     [ -L "$tmp/$old" ]
+  check "$file: dry-run: no audit skill link"    [ ! -e "$tmp/$av_link" -a ! -L "$tmp/$av_link" ]
   rm -rf "$tmp"
 
   # the guard hook (a watchdog does no file work inline): in each work project, not at user level

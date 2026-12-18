@@ -34,7 +34,7 @@ The Stop hook (`context.py hook`, project `settings.local.json`) runs the same c
 1. **Finish the active tasks.** Start no new work. Stop the loop: delete this session's crons, set no new wake-up.
 2. **Write the hand-off file** from `${CLAUDE_SKILL_DIR}/templates/handoff.md`. Place:
    - the session works with a `RUN.md` (a job, batch or chain folder): `HANDOFF.md` in that folder;
-   - else: `python3 $C handoff-path --cwd "$PWD" --title "<session title>"` (`docs/local/` of the repo, else the cwd).
+   - else: `python3 $C handoff-path --cwd "$PWD" --title "<session title>"` (`<main clone>/.claude/docs/handoffs/`, created if missing; the old `docs/local/` only when the main clone has no `.claude/docs/` but has `docs/local/`; else the cwd).
    Never overwrite a hand-off file. Write only the essentials: the successor works from this file and the project
    files, not from this chat. State, running processes with PIDs, open items, facts no file holds yet, next steps.
 3. **Start the successor** on this machine with the same model. The successor's name is `<fixed title> #<its short

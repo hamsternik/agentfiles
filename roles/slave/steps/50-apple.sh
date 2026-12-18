@@ -18,7 +18,7 @@ fi
 selected_build() { xcodebuild -version 2>/dev/null | awk '/^Build version/ {print $3}' || true; }
 if [[ "$(selected_build)" == "$build" ]]; then
   ok "Xcode $want ($build) selected"
-elif xcodes installed 2>/dev/null | grep -q "^$want ($build)"; then
+elif grep -q "^$want ($build)" <<<"$(xcodes installed 2>/dev/null)"; then
   run xcodes select "$want"
 elif [[ -t 0 ]]; then
   log "Installing Xcode $want ($build) with xcodes (asks for an Apple Developer sign-in)"
@@ -34,7 +34,7 @@ fi
 run sudo xcodebuild -license accept
 run sudo xcodebuild -runFirstLaunch
 # No debugger auth prompts over SSH.
-if DevToolsSecurity -status 2>/dev/null | grep -q 'currently enabled'; then
+if grep -q 'currently enabled' <<<"$(DevToolsSecurity -status 2>/dev/null)"; then
   ok "Developer mode on"
 else
   run sudo DevToolsSecurity -enable >/dev/null

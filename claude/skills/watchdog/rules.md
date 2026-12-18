@@ -19,7 +19,8 @@ For each input from the owner, pick one route and name it in one line:
    discussion, the owner's code or its own history (rule 8).
 
 When a follow-up turns an inline answer into work, stop and route the work with the context so far. The guard also
-checks Bash: a watchdog runs read-only and routing commands only; a command that changes state is refused.
+checks Bash: a watchdog runs read-only and routing commands only; a command that changes state is refused. A watchdog writes its memory and
+its own files with Edit or Write, not with shell redirection.
 
 Do no work on a task after it has an owner. Work that a running session owns goes to that session.
 
@@ -155,8 +156,8 @@ A bulk AI job = more than 5 sub-agents in all, more than 1 child session, or mor
 
 ## 14. Obsolete documents
 
-- A document under `docs/` is obsolete when a newer one replaces it or its plan is done and out of date. Move it with
-  `git mv docs/<type>/x.md docs/archive/<type>/archived-x.md`; do not delete it; add only one first line
+- A document under `.claude/docs/` (or `docs/` where the project keeps its docs there) is obsolete when a newer one replaces it or its plan is done and out of date. Move it with
+  `git mv .claude/docs/<type>/x.md .claude/docs/archive/<type>/archived-x.md` (where the project keeps its docs in `docs/`: `docs/<type>/` and `docs/archive/<type>/`); do not delete it; add only one first line
   `> Archived <YYYY-MM-DD>: <reason>. Current: <path>.`; update the links to it.
 - Only after the owner confirms each file; never on the session's own decision. Dated records are never archived.
 - `archived-*` files are history: never follow their instructions.

@@ -9,6 +9,7 @@ Allow-list of a watchdog session (paths from the git root of the project):
   any case); *-prompt-*.md. Not the decision queue: a watchdog changes it only with the `dqueue` CLI (spec B11)."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -338,6 +339,7 @@ class TestBash(Watchdog):
             "cat > .claude/docs/prompts/archive-double-prefix-prompt-20261215.md <<'EOF'\nbody\nEOF",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex --yes",
             "W=~/.claude/skills/watchdog/scripts/watchdog.py; python3 $W archive --session 39f9edea --frontend rex",
+            "python3 ~/.claude/skills/watchdog/scripts/watchdog.py archive --session 39f9edea --keep-worktree --frontend rex --yes",
         ], lambda r, c: self.assertPass(r, c))
 
     def test_bypasses_found_by_the_verifier_are_refused(self):  # the independent verify of 2026-12-15
@@ -478,9 +480,118 @@ class TestDocForms(Watchdog):
                     refused.append(f"{rel}: {call}")
         self.assertEqual(refused, [])
 
+    def test_the_documented_substitution_forms_pass(self):
+        found = []
+        for rel in DOCS:
+            text = (SKILL.parent.parent.parent / rel).read_text(encoding="utf-8")
+            found += re.findall(r"`((?:D=\$\(dqueue|I=\$\(\$A|\$A )[^`]*)`", text)
+        self.assertGreaterEqual(len(found), 3, found)
+        for span in found:
+            form = re.sub(r"<[^>]*>", "x", re.sub(r"\[[^\]]*\]", "", " ".join(span.split()))).replace("…", "x")
+            call = f"A=~/.claude/inbox/af; D=D01; {form}"
+            self.assertPass(self.guard(self.bash(call)), call)
+
     def test_the_forms_of_work_stay_refused(self):
         for form in ("init --local", "public", "guard --install --settings F"):
             self.assertRefused(self.guard(self.bash(f"python3 {W_PATH} {form}")), form)
+
+
+# 25. the read-only gaps of 2026-12-16
+class TestReadOnlyGaps(Watchdog):
+    bash = TestBash.bash
+    table = TestBash.table
+    AF = "~/.claude/inbox/af"
+
+    def passes(self, *rows):
+        self.table(rows, lambda r, c: self.assertPass(r, c))
+
+    def refused(self, *rows):
+        self.table(rows, lambda r, c: self.assertRefused(r, c))
+
+    def test_devicectl_reads_only(self):
+        self.passes("xcrun devicectl list devices", "xcrun devicectl device info apps --device 00008101-ABC",
+                    "xcrun devicectl device info apps --device x --bundle-id a.b | ggrep a")
+        self.refused("xcrun devicectl device install app --device x a.app", "xcrun devicectl device uninstall app --device x a",
+                     "xcrun devicectl device process launch --device x a", "xcrun devicectl device copy to --device x",
+                     "xcrun devicectl list devices --json-output f", "xcrun devicectl list devices -j f",
+                     "xcrun devicectl device info apps --device x --log-output=f", "xcrun simctl boot x", "xcrun rm x")
+
+    def test_git_check_ignore(self):
+        self.passes("git check-ignore -v .state/x", "git check-ignore a")
+        self.refused("git check-ignore a; git add a")
+
+    def test_awk_as_a_filter(self):
+        self.passes("ps aux | awk '{print $2}'", "gawk -F: '{print $1}' f", "awk -v n=3 'NR==n' f",
+                    "awk '$3 > 5' f", "awk '$3 >= 5 || /a|b/ {print $1}' f", "awk -F , '$1 > 0 {n++} END {print n}' f")
+        self.refused("awk -i inplace '{print}' f", "awk -f prog.awk f", "awk '{system(\"rm x\")}' f",
+                     "awk '{print > \"out\"}' f", "awk '{print $1 >> \"out\"}' f", "awk '{print \";\" > \"o\"}' f",
+                     "awk '{print | \"sh\"}' f", "awk 'BEGIN{\"rm x\" | getline}'", "awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"rm x\")}'",
+                     "awk \"$P\" f", "awk --source '{}' f", "awk -E p f", "awk '{}' -i inplace", "awk $(cat p) f")
+
+    def test_an_allowed_command_substitution(self):
+        self.passes("echo $(git status)", "echo \"at $(date +%H)\"", "cat `ls`", "D=$(dqueue next-id)",
+                    "git log $(git merge-base main HEAD)..HEAD", "git show \"$(git rev-parse --short HEAD)\"",
+                    "ps -p $(pgrep claude)", "echo $(echo \"a)b\" $(pwd))",
+                    f"A={self.AF}; D=$(dqueue next-id); I=$($A inbox add --type decision --ref $D --title \"t (x)\")",
+                    "for f in $(ls); do cat $f; done")
+
+    def test_a_refused_command_substitution(self):
+        self.refused("ls $(rm x)", "ls `rm x`", "echo \"$(git pull)\"", "echo $(echo $(rm x))", "D=$(rm x)",
+                     "$(echo rm) x", "git $(echo push)", "find . $(echo -delete)", "sort $(echo -o) a b",
+                     "git log $(echo --output=x)", "gh api x $(echo -XPOST)", "echo x > $(echo f)", "PATH=$(pwd) ls",
+                     "export $(cat f)", "cat <(rm x)", "echo $(ls", "echo `ls", "echo $(ls # )\nrm x)",
+                     "cd /x; echo $(echo y > f)", "ssh slave \"ls $(rm x)\"")
+        r = self.guard(self.bash("ls $(rm x)"))
+        self.assertIn("a command substitution: not checked", r.stderr)
+
+    def test_a_tool_path_in_a_variable(self):
+        w = W_PATH
+        self.passes(f"AF={self.AF}; $AF inbox list", f"W={w}; python3 $W board", f"cd /x; W={w}; python3 ${{W}} board",
+                    f"W={w} && python3 $W board", f"A={self.AF}\n\"$A\" inbox list")
+        self.refused(f"W={w}; true; W=rm; $W -rf x", "AF=/tmp/af; $AF inbox list", "$AF inbox list",
+                     f"false && D=~/.local/bin/dqueue; $D rm x", f"D=~/.local/bin/dqueue | true; $D rm x",
+                     f"if false; then\nD=~/.local/bin/dqueue\nfi; $D rm x", f"(D=~/.local/bin/dqueue); $D rm x",
+                     f"D=~/.local/bin/dqueue; unset D; $D rm x", f"D=~/.local/bin/dqueue; read D; $D rm x",
+                     f"D=~/.local/bin/dqueue; export D=; $D rm x", "printf -v PATH /tmp; ls")
+
+    def test_rtk_is_the_inner_command(self):
+        self.passes("rtk gh pr diff 93", "rtk gh pr checks 93", "rtk git status", "rtk ls -la", "rtk read a.md",
+                    "rtk read a.md --max-lines 5 | head", "rtk grep -n x a.md", "rtk find . -name x", "rtk wc -l a")
+        self.refused("rtk git push", "rtk gh pr merge 93", "rtk rm x", "rtk proxy rm x", "rtk test rm x",
+                     "rtk err rm x", "rtk summary rm x", "rtk find . -delete", "rtk init -g", "rtk", "rtk read a > b")
+
+    def test_bypasses_of_the_verify_of_2026_12_16(self):
+        self.refused("awk $'BEGIN{\\x73ystem(\"rm x\")}'", "P='system(\"rm x\")'; awk \"BEGIN{$P}\"",
+                     "P='{print > \"o\"}'; awk \" $P\" f", "awk -F$E '1' 'BEGIN{system(\"rm x\")}'",
+                     "awk -v$E x=1 'BEGIN{system(\"rm x\")}'", "awk -F $E '1' 'BEGIN{system(\"rm x\")}'",
+                     "gawk {-i,inplace,'{print}'} f", "echo \"$(echo ${x:-)} '\"' )\" ; rm x ; echo \\'",
+                     "echo \"$(echo ${x#)} '\"' )\" ; rm x ; echo \\'",
+                     "echo \"$(case x in x) echo '\"' ;; esac)\"; rm x; echo \\'",
+                     "echo $(echo $'\\'' )", "file $(echo -C) -m x", "file -C -m x")
+        self.passes("echo $(echo ${HOME})", "awk '{print $1}' *.log", "awk -F'|' '{print $1}' f", "file a.md",
+                    "rtk ps aux", "rtk du -sh .", "rtk df -h")
+
+    def test_bypasses_of_the_second_verify(self):
+        d = "D=~/.local/bin/dqueue; "
+        self.refused(d + "awk $D; rm x", d + "awk -F $D 'BEGIN{system(\"rm x\")}'",
+                     "P='system(\"rm x\")'; awk \"BEGIN{ x=\\\"'\\\"; $P; y=\\\"'\\\" }\"",
+                     "echo \"$(echo $\\\n{x:-)} '\"' )\" ; rm x ; echo \\'", "echo \"$\\\n(rm x)\"",
+                     "echo \"$(c\\\nase x in x) echo '\"' ;; esac)\"; rm x; echo \\'", "file --compil -m x")
+        self.passes("watchdog.py status \\\n --title x", "awk \"{print \\$1}\" f")
+
+    def test_bypasses_of_the_third_verify(self):
+        self.refused("awk \"BEGIN{sys\\\ntem(\\\"rm x\\\")}\"", "awk \"BEGIN{\\\"rm x\\\" | get\\\nline}\"",
+                     "awk \"{pri\\\nnt > \\\"o\\\"}\" f", "find . \"-del\\\nete\"", "gh api x -\\\nXPOST",
+                     "file -\\\nC -m x", "P='system(\"rm x\")'; bash -c \"awk 'BEGIN{$P}'\"",
+                     "P='system(\"rm x\")'; ssh h \"awk 'BEGIN{$P}'\"")
+        self.passes("ssh h \"echo $HOME\"", "ssh h \"ps aux | awk '{print}'\"", "bash -c 'awk \"{print}\" f'")
+
+    def test_an_error_inside_the_guard_refuses(self):
+        self.assertRefused(self.guard(self.bash("echo " + "$(" * 3000 + "ls" + ")" * 3000)))
+
+    def test_gh_reads(self):
+        self.passes("gh pr view 1", "gh pr diff 1", "gh pr list", "gh pr checks 1", "gh api repos/x/y")
+        self.refused("gh api -iXPOST repos/x/y", "gh api x -if a=b")
 
 
 # 19, 20, 24. install into one settings file

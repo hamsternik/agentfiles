@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -295,12 +296,33 @@ def _git_root(start):
     return None
 
 
+def _main_clone(start):
+    """The main clone of the repo at start (git common dir -> its parent), or the plain git root, or None."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=str(start),
+                           text=True, capture_output=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            common = Path(r.stdout.strip())
+            if common.name == ".git":
+                return common.parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return _git_root(start)
+
+
 def handoff_path(cwd, title, today=None):
-    """<git root>/docs/local/<slug>-handoff-<date>.md, else <cwd>/<slug>-handoff-<date>.md; -2, -3 … if it exists."""
+    """<main clone>/.claude/docs/handoffs/<slug>-handoff-<date>.md (created); the old <main clone>/docs/local/ only
+    when the main clone has no .claude/docs/ but has docs/local/; else <cwd>. -2, -3 ... if it exists."""
     today = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "session"
-    root = _git_root(cwd)
-    folder = root / "docs" / "local" if root and (root / "docs" / "local").is_dir() else Path(cwd)
+    root = _main_clone(cwd)
+    if root is None:
+        folder = Path(cwd)
+    elif not (root / ".claude" / "docs").is_dir() and (root / "docs" / "local").is_dir():
+        folder = root / "docs" / "local"
+    else:
+        folder = root / ".claude" / "docs" / "handoffs"
+        folder.mkdir(parents=True, exist_ok=True)
     p, n = folder / f"{slug}-handoff-{today}.md", 2
     while p.exists():
         p, n = folder / f"{slug}-handoff-{today}-{n}.md", n + 1

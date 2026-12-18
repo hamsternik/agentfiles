@@ -20,7 +20,7 @@ trap 'ssh "${ssh_opts[@]}" -O exit "$target" 2>/dev/null || true' EXIT
 
 pass() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
-lid_closed() { r "ioreg -r -k AppleClamshellState -d 1" | grep -q '"AppleClamshellState" = Yes'; }
+lid_closed() { grep -q '"AppleClamshellState" = Yes' <<<"$(r "ioreg -r -k AppleClamshellState -d 1")"; }
 
 echo "== connecting to $target (type the password within 2 minutes if asked)"
 r true || { echo "FAIL cannot reach $target"; exit 1; }

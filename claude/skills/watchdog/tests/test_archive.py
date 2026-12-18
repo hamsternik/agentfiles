@@ -3,10 +3,12 @@
 (the owner's rule): refuse a watchdog, a dirty worktree, an unmerged branch, a missing origin/main; with --yes type
 /exit, wait for the pid, rename the window, remove the clean merged worktree and its branch (never --force), note the
 session done on the board. Without --yes: the dry run lists what would go."""
+import io
 import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -52,9 +54,16 @@ class ArchiveBase(Base):
         if dirty:
             (self.wt / "c.txt").write_text("c\n")
 
-    def entry(self, sid, name, cwd, pid=None):
+    def squash_merged(self):
+        """The work of fix/x reached origin/main as ONE new commit (a squash merge), not as the branch commits."""
+        self.worktree(merged=False)
+        git(self.main, "merge", "-q", "--squash", "fix/x")
+        git(self.main, "commit", "-qm", "work (#98)")
+        git(self.main, "push", "-q", "origin", "main")
+
+    def entry(self, sid, name, cwd, pid=None, proc_cwd=None):
         if pid is None:
-            p = subprocess.Popen(["sleep", "60"])
+            p = subprocess.Popen(["sleep", "60"], cwd=proc_cwd)
             self.procs.append(p)
             pid = p.pid
         (self.sessions / f"{pid}.json").write_text(json.dumps(
@@ -175,10 +184,385 @@ class TestApply(ArchiveBase):
         self.assertTrue(self.wt.exists())
 
 
+class TestSquashMerge(ArchiveBase):
+    """A squash merge counts as merged (the owner's PR flow): same tree as a commit of origin/main, or no patch left."""
+
+    def test_a_squash_with_the_same_tree_counts_as_merged(self):
+        self.squash_merged()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        r = self.archive()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["archive"],
+                         {"remove_worktree": str(self.wt.resolve()), "delete_branch": "fix/x"})
+
+    def test_a_squash_that_main_changed_afterwards_counts_by_its_patch(self):
+        self.worktree(merged=False)
+        (self.wt / "b2.txt").write_text("b2\n")
+        git(self.wt, "add", ".")
+        git(self.wt, "commit", "-qm", "work 2")
+        (self.main / "later.txt").write_text("later\n")  # main moves first: the picked commits get new ids
+        git(self.main, "add", ".")
+        git(self.main, "commit", "-qm", "later")
+        git(self.main, "cherry-pick", "fix/x~1", "fix/x")  # the same patches, other commits
+        git(self.main, "push", "-q", "origin", "main")
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        self.assertEqual(self.archive().returncode, 0)
+
+    def test_a_squash_of_other_content_is_still_not_merged(self):
+        self.worktree(merged=False)
+        (self.main / "b.txt").write_text("other\n")  # main has a b.txt that is not the branch's
+        git(self.main, "add", ".")
+        git(self.main, "commit", "-qm", "other b")
+        git(self.main, "push", "-q", "origin", "main")
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        r = self.archive()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("not merged", r.stderr)
+
+    def test_a_commit_made_after_the_check_is_never_lost(self):  # verifier gap 1: -D must not drop an unchecked commit
+        import archive
+        self.squash_merged()
+        plan = archive.plan(archive.git_state(self.wt))
+        (self.wt / "late.txt").write_text("late\n")
+        git(self.wt, "add", ".")
+        git(self.wt, "commit", "-qm", "late")
+        self.assertNotEqual(archive.apply(plan), 0)
+        self.assertTrue(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+
+    def test_apply_removes_a_squash_merged_worktree_and_its_branch(self):
+        import archive
+        self.squash_merged()
+        self.assertEqual(archive.apply(archive.plan(archive.git_state(self.wt))), 0)
+        self.assertFalse(self.wt.exists())
+        self.assertNotIn("fix/x", git(self.main, "branch", "--list"))
+
+
+class TestKeepWorktree(ArchiveBase):
+    """--keep-worktree: the session ends, the tab is renamed, the board says done; no git check, no worktree action."""
+
+    def dirty_unmerged(self):
+        self.worktree(merged=False, dirty=True)
+        (self.wt / "docs").mkdir()
+        (self.wt / "docs/note.md").write_text("n\n")
+        (self.main / ".git/info/exclude").write_text("DerivedData/\n")
+        (self.wt / "DerivedData").mkdir()
+        (self.wt / "DerivedData/x.o").write_text("o\n")
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+
+    def test_without_the_flag_the_same_worktree_is_refused(self):
+        self.dirty_unmerged()
+        r = self.archive()
+        self.assertEqual(r.returncode, 2, r.stderr)
+        for word in ("uncommitted", "ignored", "not merged"):
+            self.assertIn(word, r.stderr)
+
+    def test_with_the_flag_nothing_in_git_matters(self):
+        self.dirty_unmerged()
+        r = self.archive("--keep-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        plan = json.loads(r.stdout)
+        self.assertEqual(plan["type"], ["/exit"])
+        self.assertEqual(plan["archive"], {"remove_worktree": None, "delete_branch": None})
+
+    def test_the_dry_run_says_the_worktree_stays(self):
+        self.dirty_unmerged()
+        r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--keep-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("worktree stays", r.stdout)
+        self.assertNotIn("remove worktree", r.stdout)
+
+    def test_a_second_live_session_in_the_worktree_does_not_matter(self):
+        self.dirty_unmerged()
+        (self.wt / "sub").mkdir()
+        self.entry("eeeeeeee-1111-2222-3333-444444444444", "other #eeeeeeee", self.wt / "sub")
+        self.assertEqual(self.archive("--keep-worktree").returncode, 0)
+
+    def test_a_clean_merged_worktree_also_stays(self):
+        self.worktree()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        plan = json.loads(self.archive("--keep-worktree").stdout)
+        self.assertEqual(plan["archive"], {"remove_worktree": None, "delete_branch": None})
+
+    def test_a_watchdog_has_no_worktree_to_keep(self):
+        self.entry(WATCHDOG_ID, "proj (watchdog-master) #dddddddd", self.main)
+        r = self.archive("--keep-worktree", session=WATCHDOG_ID)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("work session", r.stderr)
+
+    def test_the_help_names_the_flag(self):
+        self.assertIn("--keep-worktree", self.cli("help").stdout)
+
+
+class TestRemoveWorktree(ArchiveBase):
+    """--remove-worktree: the owner's clean-up step (rules.md rule 12). The archive as today, then the worktree folder
+    goes to ~/.Trash/<project>-worktrees-<date>/<name> (never rm), `git worktree prune`, `git branch -d` when merged."""
+
+    def setUp(self):
+        super().setUp()
+        self.trash = self.root / "trash"
+        self.env.update(WATCHDOG_TRASH=str(self.trash), WATCHDOG_NOW="2026-12-17T10:00:00Z")
+
+    def leftovers(self):
+        (self.wt / "docs").mkdir()
+        (self.wt / "docs/note.md").write_text("n\n")
+        (self.main / ".git/info/exclude").write_text("DerivedData/\n")
+        (self.wt / "DerivedData").mkdir()
+        (self.wt / "DerivedData/x.o").write_text("o\n")
+
+    def ready(self, **kw):
+        self.worktree(**kw)
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt, proc_cwd=self.wt)  # the session itself runs in the worktree
+
+    def dest(self):
+        return self.trash / "proj-worktrees-20261217" / "wt"
+
+    def test_the_dry_run_lists_everything_and_changes_nothing(self):
+        self.ready()
+        self.leftovers()
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = json.loads(r.stdout)["cleanup"]
+        self.assertEqual((c["worktree"], c["branch"], c["merged_by"]), (str(self.wt.resolve()), "fix/x", "ancestor"))
+        self.assertEqual(c["tracked"], [])
+        self.assertIn("docs/", c["untracked"])
+        self.assertTrue(any("DerivedData" in x for x in c["ignored"]), c["ignored"])
+        self.assertEqual(c["users"], [])  # the session itself is the allowed user
+        self.assertEqual(c["trash"], str(self.dest()))
+        self.assertTrue(self.wt.exists())
+        self.assertFalse(self.trash.exists())
+
+    def test_the_text_dry_run_says_where_it_goes(self):
+        self.ready()
+        r = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main), "--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("move worktree", r.stdout)
+        self.assertIn(str(self.dest()), r.stdout)
+        self.assertIn("delete branch fix/x", r.stdout)
+
+    def test_a_squash_merge_counts(self):
+        self.squash_merged()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt, proc_cwd=self.wt)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["cleanup"]["merged_by"], "tree")
+
+    def test_a_tracked_change_is_refused(self):
+        self.ready()
+        (self.wt / "b.txt").write_text("changed\n")
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("tracked", r.stderr)
+        self.assertIn("b.txt", r.stderr)
+
+    def test_an_unmerged_branch_is_refused(self):
+        self.ready(merged=False)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("not merged", r.stderr)
+
+    def test_any_other_process_in_the_folder_is_refused_whatever_its_name(self):
+        self.ready()
+        other = subprocess.Popen(["sleep", "60"], cwd=self.wt / "docs" if (self.wt / "docs").exists() else self.wt)
+        self.procs.append(other)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(str(other.pid), r.stderr)
+        self.assertIn("sleep", r.stderr)
+
+    def test_an_open_file_in_the_folder_is_a_use_too(self):
+        self.ready()
+        f = open(self.wt / "b.txt")
+        self.addCleanup(f.close)
+        holder = subprocess.Popen(["tail", "-f", str(self.wt / "b.txt")])
+        self.procs.append(holder)
+        time.sleep(0.5)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(str(holder.pid), r.stderr)
+
+    def test_the_shell_of_the_retired_tab_is_the_one_allowed_user(self):
+        self.worktree()
+        shell = subprocess.Popen(["sh", "-c", "sleep 60; true"], cwd=self.wt)
+        self.procs.append(shell)
+        time.sleep(0.5)
+        child = int(subprocess.run(["pgrep", "-P", str(shell.pid)], text=True, capture_output=True).stdout.split()[0])
+        self.addCleanup(lambda: subprocess.run(["kill", "-9", str(child)], capture_output=True))
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt, pid=child)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["cleanup"]["users"], [])
+
+    def test_a_refusal_changes_nothing(self):
+        self.ready(merged=False)
+        self.archive("--remove-worktree", "--yes")
+        self.assertTrue(self.wt.exists())
+        self.assertFalse(self.trash.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+
+    def test_the_main_checkout_is_not_a_worktree_to_remove(self):
+        self.entry(WORK_ID, "fix x #cccccccc", self.main)
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("linked worktree", r.stderr)
+
+    def test_the_two_flags_together_are_a_usage_error(self):
+        self.ready()
+        self.assertEqual(self.archive("--remove-worktree", "--keep-worktree").returncode, 64)
+
+    def test_a_watchdog_has_no_worktree_to_remove(self):
+        self.entry(WATCHDOG_ID, "proj (watchdog-master) #dddddddd", self.main)
+        r = self.archive("--remove-worktree", session=WATCHDOG_ID)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("work session", r.stderr)
+
+    def test_apply_moves_the_folder_to_the_trash_and_prunes(self):
+        import archive
+        self.worktree()
+        self.leftovers()
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        self.assertEqual(archive.apply(plan), 0)
+        self.assertFalse(self.wt.exists())
+        self.assertEqual((self.dest() / "b.txt").read_text(), "b\n")
+        self.assertEqual((self.dest() / "docs/note.md").read_text(), "n\n")  # the leftovers are in the Trash too
+        self.assertNotIn(str(self.wt), git(self.main, "worktree", "list"))
+        self.assertNotIn("fix/x", git(self.main, "branch", "--list"))
+
+    def test_apply_does_not_overwrite_an_older_folder_of_the_same_name(self):
+        import archive
+        self.worktree()
+        self.dest().mkdir(parents=True)
+        (self.dest() / "old.txt").write_text("old\n")
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        self.assertEqual(archive.apply(plan), 0)
+        self.assertEqual((self.dest() / "old.txt").read_text(), "old\n")
+        self.assertEqual((self.trash / "proj-worktrees-20261217" / "wt-2" / "b.txt").read_text(), "b\n")
+
+    def test_apply_checks_the_users_again_after_the_exit(self):
+        import archive
+        self.worktree()
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        late = subprocess.Popen(["sleep", "60"], cwd=self.wt)
+        self.procs.append(late)
+        self.assertNotEqual(archive.apply(plan), 0)
+        self.assertTrue(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+
+    def test_a_locked_worktree_is_refused(self):  # verifier gap 2: git worktree remove refuses it too
+        self.ready()
+        git(self.main, "worktree", "lock", str(self.wt))
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("locked", r.stderr)
+
+    def test_a_locked_sibling_does_not_lock_this_worktree(self):  # follow-up 1: exact path, not a prefix (wt vs wt2)
+        self.ready()
+        git(self.main, "worktree", "add", "-q", "-b", "fix/y", str(self.root / "wt2"))
+        git(self.main, "worktree", "lock", str(self.root / "wt2"))
+        r = self.archive("--remove-worktree")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_trash_that_cannot_be_written_is_refused_before_the_exit(self):  # follow-up 2
+        self.ready()
+        ro = self.root / "ro"
+        ro.mkdir()
+        ro.chmod(0o500)
+        self.addCleanup(lambda: ro.chmod(0o700) if ro.exists() else None)
+        for trash in (ro / "Trash", self.root / "afile" / "Trash"):
+            (self.root / "afile").write_text("x\n")
+            self.env["WATCHDOG_TRASH"] = str(trash)
+            for extra in ((), ("--yes",)):
+                with self.subTest(trash=str(trash), extra=extra):
+                    r = self.archive("--remove-worktree", *extra)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("Trash", r.stderr)
+                    self.assertTrue(self.wt.exists())
+        self.assertFalse((ro / "Trash").exists())
+
+    def test_a_trash_that_does_not_exist_yet_is_fine_when_its_parent_is_writable(self):
+        self.ready()
+        self.assertEqual(self.archive("--remove-worktree").returncode, 0)
+        self.assertFalse(self.trash.exists())  # the check creates nothing
+
+    def test_a_branch_that_the_local_main_does_not_know_as_merged_is_kept_with_a_note(self):  # verifier gap 1
+        import archive
+        self.worktree(merged=False)
+        git(self.wt, "push", "-q", "origin", "fix/x:main")  # origin/main has the work, the local main is behind
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        err = io.StringIO()
+        self.assertEqual(archive.apply(plan, err), 0)  # the folder is moved: that part is done
+        self.assertFalse(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+        self.assertIn("branch fix/x kept", err.getvalue())
+
+    def test_a_failed_move_leaves_no_empty_folders(self):  # verifier gap 4
+        import archive
+        self.worktree()
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.wt / "trash"), "proj", "20261217"))
+        self.assertNotEqual(archive.apply(plan), 0)  # the Trash inside the folder cannot hold it
+        self.assertFalse((self.wt / "trash").exists())
+        self.assertTrue(self.wt.exists())
+
+    def test_apply_never_deletes_a_branch_that_moved(self):
+        import archive
+        self.worktree()
+        plan = archive.plan(archive.git_state(self.wt), trash=(str(self.trash), "proj", "20261217"))
+        (self.wt / "late.txt").write_text("late\n")
+        git(self.wt, "add", ".")
+        git(self.wt, "commit", "-qm", "late")
+        self.assertNotEqual(archive.apply(plan), 0)
+        self.assertTrue(self.wt.exists())
+
+    def test_the_flow_ends_the_session_then_clears_the_worktree(self):
+        self.worktree()
+        self.leftovers()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        stub = self.bin / "rex"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        order = []
+
+        def fake_retire(launcher, plan, yes, **kw):
+            order.append(("exit", self.wt.exists()))
+            return 0
+
+        with mock.patch.object(launchers.steps, "retire", fake_retire), \
+                mock.patch("launchers.get", return_value=mock.Mock(restore_label=lambda *_: None)), \
+                mock.patch.dict(os.environ, self.env):
+            code = wd.main(["archive", "--session", WORK_ID, "--project-dir", str(self.main), "--frontend", "rex",
+                            "--yes", "--remove-worktree"])
+        self.assertEqual((code, order), (0, [("exit", True)]))  # the worktree was still there at the exit
+        self.assertFalse(self.wt.exists())
+        self.assertTrue((self.dest() / "docs/note.md").exists())
+        self.assertEqual(json.loads(board.path(self.main).read_text())["sessions"][WORK_ID]["state"], "done")
+
+    def test_a_busy_session_keeps_the_worktree(self):
+        self.worktree()
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        stub = self.bin / "rex"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        with mock.patch.object(launchers.steps, "retire", lambda *a, **k: 11), \
+                mock.patch("launchers.get", return_value=mock.Mock(restore_label=lambda *_: None)), \
+                mock.patch.dict(os.environ, self.env):
+            code = wd.main(["archive", "--session", WORK_ID, "--project-dir", str(self.main), "--frontend", "rex",
+                            "--yes", "--remove-worktree"])
+        self.assertEqual(code, 11)
+        self.assertTrue(self.wt.exists())
+
+    def test_the_help_and_the_skill_say_it_is_the_owners_clean_up_step(self):
+        out = self.cli("help").stdout
+        self.assertIn("--remove-worktree", out)
+        self.assertRegex(out, r"(?s)--remove-worktree.{0,900}clean up")
+        skill = (Path(__file__).resolve().parent.parent / "SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(skill, r"(?s)--remove-worktree.{0,900}clean up")
+        self.assertIn("rule 12", skill)
+
+
 class TestFlow(ArchiveBase):
     """--yes through the rex front-end with a stub for the typing steps: what runs after a good /exit."""
 
-    def run_main(self, retire_code):
+    def run_main(self, retire_code, *extra):
         stub = self.bin / "rex"
         stub.write_text("#!/bin/sh\nexit 0\n")
         stub.chmod(0o755)
@@ -193,7 +577,7 @@ class TestFlow(ArchiveBase):
                 mock.patch("launchers.get", return_value=fake_launcher), \
                 mock.patch.dict(os.environ, {**self.env, "WATCHDOG_NOW": "2026-12-15T10:00:00Z"}):
             code = wd.main(["archive", "--session", WORK_ID, "--project-dir", str(self.main), "--frontend", "rex",
-                            "--yes"])
+                            "--yes", *extra])
         return code, calls
 
     def test_a_good_exit_removes_the_worktree_and_notes_done(self):
@@ -205,6 +589,15 @@ class TestFlow(ArchiveBase):
         self.assertNotIn("fix/x", git(self.main, "branch", "--list"))
         noted = json.loads(board.path(self.main).read_text())
         self.assertEqual(noted["sessions"][WORK_ID]["state"], "done")
+
+    def test_keep_worktree_exits_and_notes_done_but_removes_nothing(self):
+        self.worktree(merged=False, dirty=True)
+        self.entry(WORK_ID, "fix x #cccccccc", self.wt)
+        code, calls = self.run_main(0, "--keep-worktree")
+        self.assertEqual((code, calls), (0, [(["/exit"], True)]))
+        self.assertTrue(self.wt.exists())
+        self.assertIn("fix/x", git(self.main, "branch", "--list"))
+        self.assertEqual(json.loads(board.path(self.main).read_text())["sessions"][WORK_ID]["state"], "done")
 
     def test_the_work_path_checks_that_the_pane_runs_the_session(self):  # Bug 2 of the retire fix, 2026-12-14
         self.worktree()

@@ -339,6 +339,43 @@ class TestHandoffPath(Tmp):
         p = context.handoff_path(root / "sub", "example-app (watchdog-master)", "20261124")
         self.assertEqual(p, root / "docs/local/example-app-watchdog-master-handoff-20261124.md")
 
+    def _git(self, *a, cwd):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+
+    def _repo(self):
+        root = self.tmp / "main-clone"
+        root.mkdir()
+        self._git("init", "-q", cwd=root)
+        self._git("commit", "-q", "--allow-empty", "-m", "i", cwd=root)
+        return root
+
+    def test_main_clone_claude_docs_handoffs_created(self):
+        root = self._repo()
+        (root / ".claude" / "docs").mkdir(parents=True)
+        p = context.handoff_path(root, "T", "20261124")
+        self.assertEqual(p, root.resolve() / ".claude/docs/handoffs/t-handoff-20261124.md")
+        self.assertTrue(p.parent.is_dir())
+
+    def test_worktree_cwd_goes_to_main_clone(self):
+        root = self._repo()
+        (root / ".claude" / "docs").mkdir(parents=True)
+        wt = self.tmp / "wt"
+        self._git("worktree", "add", "-q", str(wt), "-b", "x", cwd=root)
+        p = context.handoff_path(wt, "T", "20261124")
+        self.assertEqual(p, root.resolve() / ".claude/docs/handoffs/t-handoff-20261124.md")
+
+    def test_no_docs_local_no_claude_docs_uses_claude_docs(self):
+        root = self._repo()
+        p = context.handoff_path(root, "T", "20261124")
+        self.assertEqual(p, root.resolve() / ".claude/docs/handoffs/t-handoff-20261124.md")
+
+    def test_only_docs_local_keeps_it(self):
+        root = self._repo()
+        (root / "docs" / "local").mkdir(parents=True)
+        p = context.handoff_path(root, "T", "20261124")
+        self.assertEqual(p, root.resolve() / "docs/local/t-handoff-20261124.md")
+
     def test_fallback_to_cwd_and_suffix(self):
         cwd = self.tmp / "plain"
         cwd.mkdir()
