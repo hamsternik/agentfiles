@@ -3,6 +3,7 @@
 
     pipelinev2 start  <slug> --by <builder>                 # .claude/worktrees/<slug> on branch fix/<slug> from main
     pipelinev2 repro  <slug> [--file P]... -- <cmd...>      # the scenario: must FAIL on main, PASS on the branch
+                                                            # (exit 2, 4, 5, 126, 127 on main = cannot start: no pass)
     pipelinev2 suite  <slug> -- <cmd...>                     # a suite that must pass on the branch (repeatable)
     pipelinev2 verify <slug> --verifier <who> --scenario <text>   # run by an independent verifier, writes the verdict
     pipelinev2 merge  <slug> [--message M]                  # only with a pass verdict for the current branch and main
@@ -129,6 +130,11 @@ def checkout(repo, slug, name, sha):
     return path
 
 
+# Exit codes of a repro that did not run (Nikita 2026-12-18): 2 usage error (argparse, unittest, shell), 4 pytest
+# usage error, 5 pytest found no tests, 126 not runnable, 127 command not found. They never count as "fails on main".
+CANNOT_START = (2, 4, 5, 126, 127)
+
+
 def run_checks(repo, s, slug, main_sha, branch_sha):
     """The checks of a verdict: the repro must FAIL on main and PASS on the branch, every suite must pass on the
     branch. Clean detached checkouts; the repro files of the branch are copied into the main checkout."""
@@ -146,6 +152,9 @@ def run_checks(repo, s, slug, main_sha, branch_sha):
         branch_exit = run_in(branch_co, s["repro"]["cmd"], d / "repro-branch.log")
         if main_exit == 0:
             reasons.append("the repro does not fail on main: it does not show the defect")
+        elif main_exit in CANNOT_START:
+            reasons.append(f"the repro cannot start on main (exit {main_exit}): a usage error, no tests or a command "
+                           "that does not run is not the defect; see repro-main.log")
         if branch_exit != 0:
             reasons.append(f"the repro fails on the branch (exit {branch_exit})")
         suites = []
