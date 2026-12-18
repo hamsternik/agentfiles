@@ -112,7 +112,37 @@ def from_chat(recs):
     return out
 
 
-def build(decisions, today, window_days, rule_lines):
+def queue_health(sources, today, window_days):
+    """sources: [(project, machine, rows)]. Per project: decided and default (status date in the window),
+    open (any age), and the machines whose rows add something new. A row that is identical on two
+    machines (a shared queue) counts once; rows of two local queues add up (their ids may repeat)."""
+    win_start = (today - dt.timedelta(days=window_days)).isoformat()
+    out, seen = {}, {}
+    for project, machine, rows in sources:
+        h = out.setdefault(project, {"decided": 0, "default": 0, "open": 0, "machines": []})
+        keys = seen.setdefault(project, set())
+        added = False
+        for r in rows:
+            key = (r.get("id"), r.get("title"), r.get("status"))
+            if key in keys:
+                continue
+            keys.add(key)
+            added = True
+            st = (r.get("status") or "").strip()
+            if st == "open":
+                h["open"] += 1
+                continue
+            ans = answer_class(st)
+            m = re.search(r"(\d{4}-\d{2}-\d{2})", st)
+            if ans is None or not m or m.group(1) <= win_start:
+                continue
+            h["default" if ans == "default" else "decided"] += 1
+        if added or not rows:
+            h["machines"].append(machine)
+    return out
+
+
+def build(decisions, today, window_days, rule_lines, queue_sources=None):
     win_start = (today - dt.timedelta(days=window_days)).isoformat()
     cnt_start = (today - dt.timedelta(days=COUNTER_DAYS)).isoformat()
     groups = collections.defaultdict(list)
@@ -146,15 +176,47 @@ def build(decisions, today, window_days, rule_lines):
                 item["confidence"] = "watch"
                 watch.append(item)
     return {"window_days": window_days, "today": today.isoformat(), "proposals": proposals, "watch": watch,
-            "decisions_seen": len(decisions)}
+            "decisions_seen": len(decisions),
+            "queue_health": queue_health(queue_sources or [], today, window_days)}
 
 
 def find_projects(roots):
+    """Folders with a .dqueue, one or two levels under each root; worktree and .deprecated folders are skipped."""
     out = []
     for root in roots:
-        for q in glob.glob(os.path.join(os.path.expanduser(root), "*", ".dqueue")):
-            out.append(os.path.dirname(q))
-    return sorted(out)
+        root = os.path.expanduser(root)
+        for pat in ("*/.dqueue", "*/*/.dqueue"):
+            for q in glob.glob(os.path.join(root, pat)):
+                d = os.path.dirname(q)
+                rel = os.path.relpath(d, root).split(os.sep)
+                if any(x.startswith(".") for x in rel):
+                    continue
+                out.append(d)
+    return sorted(set(out))
+
+
+def queue_sources(path, ssh, local="master", remote="slave"):
+    """Rows of the project queue on both machines. A shared queue (queue.md) is one queue: the newest
+    copy wins. Local-only queues (queue.local.md) are separate files, one per machine."""
+    shared = os.path.exists(os.path.join(path, ".dqueue", "queue.md"))
+    # --file only where the folder is not a git root (dqueue finds the queue there itself, also over ssh)
+    fa = [] if os.path.exists(os.path.join(path, ".git")) else \
+        ["--file", os.path.join(path, ".dqueue", "queue.md" if shared else "queue.local.md")]
+    def run(extra):
+        p = subprocess.run(["dqueue"] + fa + extra + ["list", "--all", "--json"], cwd=path, capture_output=True, text=True)
+        try:
+            return json.loads(p.stdout) if p.returncode == 0 else None
+        except ValueError:
+            return None
+    name = os.path.basename(path)
+    if shared:
+        rows = (run(["--fresh", "--ssh", ssh]) if ssh else None) or run([]) or []
+        return [(name, "shared", rows)]
+    out = [(name, local, run([]) or [])]
+    other = run(["--fresh", "--ssh", ssh]) if ssh else None
+    if other:
+        out.append((name, remote, other))
+    return out
 
 
 def queue_rows(path, ssh):
@@ -215,11 +277,14 @@ def main():
     a = ap.parse_args()
     today = dt.date.today()
     since = (today - dt.timedelta(days=COUNTER_DAYS)).isoformat()
-    ds = []
+    ds, qs = [], []
     for p in find_projects(a.root):
-        ds += from_queue(queue_rows(p, a.ssh), os.path.basename(p))
+        src = queue_sources(p, a.ssh)
+        qs += src
+        for name, _machine, rows in src:
+            ds += from_queue(rows, name)
     ds += from_chat(chat_records(since))
-    res = build(ds, today, a.days, rule_lines())
+    res = build(ds, today, a.days, rule_lines(), queue_sources=qs)
     txt = json.dumps(res, indent=1)
     if a.out:
         open(a.out, "w").write(txt)
