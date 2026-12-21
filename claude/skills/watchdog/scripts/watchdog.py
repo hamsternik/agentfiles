@@ -66,9 +66,10 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            In the main checkout, changes and unpushed commits of only the decision queue file (dqueue) do not refuse.
            In the main checkout on main, --yes (with a front-end that acts) commits and pushes the session's own work and
            the queue file before the /exit (rules.md rule 10): the files its edit tools changed and its own commits. The
-           dry run lists them. A file or commit that is not known as its work (also a change by a shell command, or a
-           file that another session changed too), a failed hook or push, new commits on origin/main, or a pull request
-           project refuses. Never force, never --no-verify;
+           dry run lists them. A file or commit that is not known as its work (also a change by a shell command, a
+           file that another session changed too, or a file that held other changes before or after its edits), a
+           merge in progress, a failed hook or push, new commits on origin/main, or a pull request project refuses.
+           Never force, never --no-verify;
            --keep-worktree: only end the session (no git check, the worktree and branch stay, the board says done);
            --remove-worktree: the owner's explicit clean-up step (rules.md rule 12): run it only on his "clean up" for
            that worktree. The session is archived as above, then the worktree folder is MOVED to

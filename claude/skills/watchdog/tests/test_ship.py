@@ -26,7 +26,13 @@ CASES = """use cases of the commit and push in `archive --yes`:
   6 a hook that fails, a push that fails, origin/main with new commits           -> refused before the /exit, no force
   7 a pull request project, a feature branch, a linked worktree                  -> no commit, no push, as before
   8 the dry run                                                                  -> lists files, commits, target; changes nothing
-  9 a busy session, --keep-worktree                                              -> no commit, no push"""
+  9 a busy session, --keep-worktree                                              -> no commit, no push
+ 10 its own file with changes of the owner: before its first edit, after its last, a shell rm, between check and commit
+                                                                                 -> refused, named
+ 11 its own commit that holds a file its edit tools did not change               -> named in the dry run; refused when
+                                                                                    another session changed that file
+ 12 a commit of another in the same seconds: a part of the subject, an id that a later command prints -> refused
+ 13 a merge in progress                                                          -> refused, named"""
 
 
 def setUpModule():
@@ -52,14 +58,16 @@ class ShipBase(ArchiveBase):
         self.entry(WORK_ID, NAME, self.main)
         self.records, self.n = {}, 0
 
-    def tool(self, name, given, result="ok", session=WORK_ID, error=False, start=None, end=None, agent=False):
+    def tool(self, name, given, result="ok", session=WORK_ID, error=False, start=None, end=None, agent=False,
+             done=None):
         """One tool call and its result in the transcript of session (agent: of its sub-agent)."""
         self.n += 1
         recs = self.records.setdefault((session, agent), [])
         recs += [{"type": "assistant", "timestamp": start or stamp(), "sessionId": session, "message": {"content": [
                      {"type": "tool_use", "id": f"t{self.n}", "name": name, "input": given}]}},
                  {"type": "user", "timestamp": end or stamp(), "sessionId": session, "message": {"content": [
-                     {"type": "tool_result", "tool_use_id": f"t{self.n}", "is_error": error, "content": result}]}}]
+                     {"type": "tool_result", "tool_use_id": f"t{self.n}", "is_error": error, "content": result}]},
+                  **({"toolUseResult": done} if done is not None else {})}]
         p = self.dir / (f"{session}/subagents/agent-a1.jsonl" if agent else f"{session}.jsonl")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("".join(json.dumps(r) + "\n" for r in recs))
@@ -67,7 +75,9 @@ class ShipBase(ArchiveBase):
     def edit(self, rel, text="work\n", **kw):
         p = self.main / rel
         p.parent.mkdir(parents=True, exist_ok=True)
+        before = p.read_text() if p.exists() else None
         p.write_text(text)
+        kw.setdefault("done", {"type": "create" if before is None else "update", "originalFile": before})
         self.tool("Write", {"file_path": str(p), "content": text}, **kw)
 
     def commit(self, rel, message, session=WORK_ID, command=None):
@@ -311,6 +321,97 @@ class TestRefuses(ShipBase):
         self.assert_refused("uncommitted")
 
 
+class TestMixedWork(ShipBase):
+    """The gaps that the verifier of 2026-12-21 found: work of the owner inside the files and commits of the session."""
+
+    def test_the_file_held_another_change_before_the_first_edit(self):
+        (self.main / "a.txt").write_text("a\nowner\n")
+        self.edit("a.txt", "a\nowner\nsession\n")
+        self.assert_refused("uncommitted", "a.txt (it held other changes before the first edit)")
+
+    def test_a_new_file_that_was_there_before_the_first_edit(self):
+        (self.main / "new.txt").write_text("owner\n")
+        self.edit("new.txt", "owner\nsession\n")
+        self.assert_refused("new.txt (it held other changes before the first edit)")
+
+    def test_an_edit_that_keeps_no_original_refuses(self):
+        self.edit("a.txt", done={"filePath": "a.txt"})
+        self.assert_refused("a.txt (it held other changes before the first edit)")
+
+    def test_two_edits_of_the_session_are_its_work(self):
+        self.edit("a.txt", "one\n")
+        self.edit("a.txt", "two\n", agent=True)
+        self.edit("new.txt", "one\n")
+        self.edit("new.txt", "two\n")
+        self.assert_shipped()
+
+    def test_a_change_after_the_last_edit(self):
+        self.edit("a.txt")
+        (self.main / "a.txt").write_text("work\nowner\n")
+        later = datetime.datetime.now().timestamp() + 60
+        os.utime(self.main / "a.txt", (later, later))
+        self.assert_refused("a.txt (changed after its last edit)")
+
+    def test_a_shell_rm_of_its_own_file(self):
+        self.edit("a.txt")
+        (self.main / "a.txt").unlink()
+        self.assert_refused("a.txt (changed after its last edit)")
+
+    def test_a_change_between_the_check_and_the_commit(self):
+        import archive
+        import ship
+        self.edit("a.txt")
+        p, why = ship.plan(archive.git_state(self.main), WORK_ID)
+        self.assertEqual(why, [])
+        (self.main / "a.txt").write_text("work\nowner\n")  # the same dirty list, other content
+        head = git(self.main, "rev-parse", "HEAD")
+        self.assertIn("changed after the check", ship.run(p, "fix x"))
+        self.assertEqual(git(self.main, "rev-parse", "HEAD"), head)
+
+    def test_its_commit_with_a_file_that_another_session_changed(self):  # git add -A took it
+        self.edit("a.txt", session=OTHER_ID)
+        self.commit("b.txt", "mine")
+        self.assert_refused("not merged", "mine", "a.txt changed by session eeeeeeee")
+
+    def test_its_commit_after_a_committed_change_of_another_session(self):  # that change is not in this commit
+        self.edit("a.txt", "other\n", session=OTHER_ID, start=stamp(-3600), end=stamp(-3600))
+        self.commit("a.txt", "mine")
+        self.assert_shipped()
+
+    def test_its_commit_of_a_file_it_edited_is_not_marked(self):
+        self.edit("a.txt")
+        start = stamp()
+        git(self.main, "commit", "-qam", "mine")
+        self.tool("Bash", {"command": "git commit -qam 'mine'"}, start=start)
+        push = json.loads(self.archive().stdout)["ship"]["push"]
+        self.assertEqual([p.split(" ", 1)[1] for p in push], ["mine"])
+
+    def test_a_subject_that_is_only_a_part_of_the_command(self):
+        self.commit("b.txt", "a", command='git commit -m "add stuff"')
+        self.assert_refused("not merged")
+
+    def test_an_id_that_a_later_command_prints(self):
+        (self.main / "a.txt").write_text("x\n")
+        start = stamp()
+        git(self.main, "commit", "-qam", "of the owner")
+        sha = git(self.main, "rev-parse", "HEAD")
+        self.tool("Bash", {"command": "git commit -F msg; git log --oneline"}, f"{sha[:7]} of the owner", start=start)
+        self.assert_refused("not merged", "of the owner")
+
+    def test_a_subject_in_a_here_document(self):
+        self.commit("a.txt", "mine: x", command="git commit -F - <<'E'\nmine: x\n\nbody\nE")
+        self.assert_shipped()
+
+    def test_a_merge_in_progress(self):
+        git(self.main, "worktree", "add", "-q", "--detach", str(self.wt))
+        (self.wt / "other.txt").write_text("other\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-qm", "other")
+        git(self.main, "merge", "-q", "--no-ff", "--no-commit", git(self.wt, "rev-parse", "HEAD"))
+        self.edit("a.txt")
+        self.assert_refused("merge is in progress")
+
+
 class TestDryRun(ShipBase):
     def test_it_lists_the_files_the_commits_and_the_target_and_changes_nothing(self):
         sha = self.commit("b.txt", "mine")
@@ -320,7 +421,7 @@ class TestDryRun(ShipBase):
         r = self.archive()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["ship"], {
-            "commit": [["a.txt"], [".dqueue/queue.md"]], "push": [f"{sha[:7]} mine"], "to": "origin/main"})
+            "commit": [["a.txt"], [".dqueue/queue.md"]], "push": [f"{sha[:7]} mine (not by its edit tools: b.txt)"], "to": "origin/main"})
         text = self.cli("archive", "--session", WORK_ID, "--project-dir", str(self.main)).stdout
         for word in ("commit a.txt", "commit .dqueue/queue.md", "mine", "push to origin/main"):
             self.assertIn(word, text)

@@ -8,11 +8,15 @@ shipped (their merge needs a check), a pull request project gets no push to main
 
 Own work, from the transcript of the session and its sub-agents:
 - a dirty file: an Edit/Write/NotebookEdit call that did not fail, later than the last commit of that file, and no
-  such call of another session. A change by a shell command is not seen: it refuses.
-- a commit: made while a `git commit` command of the session ran, with its subject in the command or its id in the
-  output; or made by run() for this session (TRAILER).
+  such call of another session. One of these calls must have found the file as the last commit has it, and nothing
+  may have changed the file after the last one. A change by a shell command is not seen: it refuses.
+- a commit: made while a `git commit` command of the session ran, with its subject line in the command or its id in the
+  "[branch id]" line of the output; or made by run() for this session (TRAILER). A file in it that another session
+  changed refuses. A file that no edit tool of the session changed is named in the dry run: the session committed it
+  itself (a shell change is normal there), and nothing can tell it from a change of the owner.
 Standard library only."""
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -24,9 +28,11 @@ from types import SimpleNamespace
 import archive
 import context
 
+BUSY = (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"))
 EDITS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 COMMIT = re.compile(r"\bgit\b[^\n;|&]*\b(commit|merge|revert|cherry-pick)\b")
 TRAILER = "Archived-Session"
+SLACK = 2  # seconds between the write of a file and the record of the edit call
 PIPELINE = Path(__file__).resolve().parents[4] / "tools/pipelinev2/skills/pipelinev2/scripts/pipelinev2/__main__.py"
 
 
@@ -61,7 +67,7 @@ def _files_of(session, projects):
 
 
 def _calls(path, needles=None):
-    """(tool name, input, start, end, output text) of each finished tool call without an error. needles: read only the
+    """(tool name, input, start, end, output text, toolUseResult) of each finished tool call without an error. needles: read only the
     transcripts that hold one of these byte strings."""
     try:
         with open(path, "rb") as fh:
@@ -89,77 +95,148 @@ def _calls(path, needles=None):
                     name, given, start = open_calls.pop(b["tool_use_id"])
                     end = _time(d.get("timestamp"))
                     if not b.get("is_error") and start is not None and end is not None:
-                        yield name, given, start, end, json.dumps(b.get("content"), ensure_ascii=False)
+                        text = json.dumps(b.get("content"), ensure_ascii=False)
+                        yield name, given, start, end, text, d.get("toolUseResult")
 
 
 def _edits(path, needles=None):
-    """{file: the time of the last edit} of one transcript."""
-    out = {}
-    for name, given, _, end, _ in _calls(path, needles):
+    """(file, the time of the edit, its toolUseResult) of each edit call of one transcript."""
+    for name, given, _, end, _, done in _calls(path, needles):
         f = given.get(EDITS.get(name, ""))
         if isinstance(f, str) and f:
-            f = _real(f)
-            out[f] = max(end, out.get(f, 0))
-    return out
+            yield _real(f), end, done
 
 
-def _foreign_files(top, files, session, projects):
-    """The dirty files that are not the session's own work: ["<file>", "<file> (also changed by session <id>)"]."""
-    last = {}
-    for f in files:
-        out = _git(top, "log", "-1", "--format=%ct", "--", f":(top,literal){f}")[1].strip()
-        last[_real(Path(top) / f)] = int(out) if out else 0
-    own, own_paths = {}, _files_of(session, projects)
-    for p in own_paths:
-        for f, t in _edits(p).items():
-            own[f] = max(t, own.get(f, 0))
-    others = {}
+def _own_edits(session, projects):
+    """{file: [(time, toolUseResult)], oldest first} of the session and its sub-agents."""
+    out = {}
+    for p in _files_of(session, projects):
+        for f, t, done in _edits(p):
+            out.setdefault(f, []).append((t, done))
+    return {f: sorted(edits, key=lambda e: e[0]) for f, edits in out.items()}
+
+
+def _other_edits(files, since, session, projects):
+    """{file: [(time, session id)]}: the edits of files (full paths) by every other session, from the time since on."""
+    out, own = {}, set(_files_of(session, projects))
+    if not files:
+        return out
     needles = [json.dumps(Path(f).name, ensure_ascii=a)[1:-1].encode() for f in files for a in (True, False)]
-    oldest = min(last.values(), default=0)
     for p in projects.glob("**/*.jsonl"):
         try:
-            if p in own_paths or p.stat().st_mtime < oldest:
+            if p in own or p.stat().st_mtime < since:
                 continue
         except OSError:
             continue
-        for f, t in _edits(p, needles).items():
-            if f in last and t >= last[f]:
-                others[f] = p.parent.parent.name if p.parent.name == "subagents" else p.stem
-    bad = []
-    for f in files:
-        full = _real(Path(top) / f)
-        if full not in own or own[full] < last[full]:
-            bad.append(f)
-        elif full in others:
-            bad.append(f"{f} (also changed by session {others[full][:8]})")
-    return bad
+        for f, t, _ in _edits(p, needles):
+            if f in files:
+                out.setdefault(f, []).append((t, p.parent.parent.name if p.parent.name == "subagents" else p.stem))
+    return out
 
 
-def _commits(top, session, default, queue, projects):
-    """The commits that `default` does not have, oldest first: ([(id, subject)], [the ones that are not the
-    session's]). A commit of only the queue file, and a merge that adds nothing, belong to nobody and pass."""
+def _commit_time(top, rel, rev="HEAD"):
+    """The time of the last commit of the file up to rev; 0 for none."""
+    out = _git(top, "log", "-1", "--format=%ct", rev, "--", f":(top,literal){rel}")[1].strip()
+    return int(out) if out else 0
+
+
+def _clean_start(top, rel, done):
+    """True when the edit call found the file as HEAD has it (its toolUseResult keeps the text before the edit)."""
+    if not isinstance(done, dict):
+        return False
+    before = done.get("originalFile")
+    code, text, _ = _git(top, "show", f"HEAD:{rel}")
+    if code:  # not in HEAD: the call must have made the file
+        return before is None and done.get("type") == "create"
+    return isinstance(before, str) and before.replace("\r\n", "\n") == text
+
+
+def _foreign_file(top, rel, own, others):
+    """Why the dirty file is not only the session's own work: "" (it is), "<file>" or "<file> (<reason>)"."""
+    full, last = _real(Path(top) / rel), _commit_time(top, rel)
+    mine = [e for e in own.get(full, ()) if e[0] >= last]
+    if not mine:
+        return rel
+    also = [sid for t, sid in others.get(full, ()) if t >= last]
+    if also:
+        return f"{rel} (also changed by session {also[0][:8]})"
+    if not any(_clean_start(top, rel, done) for _, done in mine):
+        return f"{rel} (it held other changes before the first edit)"
+    try:
+        late = os.lstat(full).st_mtime > mine[-1][0] + SLACK
+    except OSError:
+        late = True  # deleted: no edit tool does that
+    return f"{rel} (changed after its last edit)" if late else ""
+
+
+def _made_by(command, text, sha, subject):
+    """True when this git command made the commit: the subject is a whole line or a whole quoted text of the command, or
+    the output has the line "[branch id] subject" of git."""
+    if any(sha.startswith(x) for x in re.findall(r"\[[^\]\[]*?\b([0-9a-f]{7,40})\]", text)):
+        return True
+    return bool(subject) and bool(re.search(r"(?:^|[\"'\n])[ \t]*" + re.escape(subject) + r"[ \t]*(?:$|[\"'\n])", command))
+
+
+def _commits(top, default, queue):
+    """The commits that `default` does not have, oldest first: dicts with id, parents, time, subject, trailer, files."""
     code, out, err = _git(top, "log", "--reverse", "--format=%H%x00%P%x00%ct%x00%s%x00%(trailers:key=" + TRAILER +
                           ",valueonly,separator=%x2C)", f"{default}..HEAD")
     if code:
         raise RuntimeError(f"git log: {err}")
-    rows = [line.split("\0") for line in out.splitlines()]
-    if not rows:
-        return [], []
-    runs = [(g["command"], start, end, text) for p in _files_of(session, projects) for name, g, start, end, text
-            in _calls(p) if name == "Bash" and isinstance(g.get("command"), str) and COMMIT.search(g["command"])]
-    bad, touched = [], set()
-    for sha, parents, at, subject, trailer in rows:
-        names = set(_names(top, "log", "-1", "-c", "--no-renames", "--name-only", "--format=", "-z", sha))
-        touched |= names
-        if names <= set(queue) and (names or " " in parents) or session in trailer.split(","):
-            continue
-        if not any(int(start) <= int(at) <= end and (subject and subject in command or sha[:7] in text)
-                   for command, start, end, text in runs):
-            bad.append(f"{sha[:7]} {subject}")
-    lost = set(_names(top, "diff", "--no-renames", "--name-only", "-z", f"{default}...HEAD")) - touched
-    if lost:
-        bad.append(f"a merge changes work of {default}: {', '.join(sorted(lost))}")
-    return [(sha, subject) for sha, _, _, subject, _ in rows], bad
+    found = []
+    for line in out.splitlines():
+        sha, parents, at, subject, trailer = line.split("\0")
+        files = _names(top, "log", "-1", "-c", "--no-renames", "--name-only", "--format=", "-z", sha)
+        merge = " " in parents
+        found.append({"sha": sha, "at": int(at), "subject": subject, "files": files, "sessions": trailer.split(","),
+                      "neutral": set(files) <= set(queue) and bool(files or merge)})  # only the queue; a plain merge
+    return found
+
+
+def _check_commits(top, session, default, commits, own, others, projects):
+    """(the lines of the plan, the commits that are not the session's)."""
+    runs = [(g["command"], start, end, text) for p in _files_of(session, projects) for name, g, start, end, text, _
+            in _calls(p) if name == "Bash" and isinstance(g.get("command"), str) and COMMIT.search(g["command"])] \
+        if commits else []
+    lines, bad = [], []
+    for c in commits:
+        line = f"{c['sha'][:7]} {c['subject']}"
+        if not c["neutral"] and session not in c["sessions"]:
+            if not any(int(start) <= c["at"] <= end and _made_by(command, text, c["sha"], c["subject"])
+                       for command, start, end, text in runs):
+                bad.append(line)
+                continue
+            unknown, taken = [], []
+            for rel in c["files"]:
+                full, last = _real(Path(top) / rel), _commit_time(top, rel, c["sha"] + "~1")
+                also = [sid for t, sid in others.get(full, ()) if last <= t <= c["at"] + 1]
+                if also:
+                    taken.append(f"{rel} changed by session {also[0][:8]}")
+                elif full not in own and rel not in archive.queue_files():
+                    unknown.append(rel)
+            if taken:
+                bad.append(f"{line} ({', '.join(taken)})")
+                continue
+            if unknown:
+                line += f" (not by its edit tools: {', '.join(unknown)})"
+        lines.append(line)
+    if commits:
+        lost = set(_names(top, "diff", "--no-renames", "--name-only", "-z", f"{default}...HEAD")) - {
+            f for c in commits for f in c["files"]}
+        if lost:
+            bad.append(f"a merge changes work of {default}: {', '.join(sorted(lost))}")
+    return lines, bad
+
+
+def _digest(top, rel):
+    """What the file holds now: the plan and the commit must see the same."""
+    p = Path(top) / rel
+    try:
+        if p.is_symlink():
+            return "link " + os.readlink(p)
+        return hashlib.sha256(p.read_bytes()).hexdigest() + str(os.stat(p).st_mode)
+    except OSError:
+        return ""
 
 
 def _pull_request(main):
@@ -195,12 +272,21 @@ def plan(state, session, projects=None):
         return None, [f"{w} ({policy})" for w in usual]
     projects = Path(projects or context.projects_dir())
     queue = archive.queue_files()
+    for ref, what in BUSY:
+        if not _git(top, "rev-parse", "--verify", "--quiet", ref)[0]:
+            return None, [f"a {what} is in progress in {top}: finish it first"]
     try:
         dirty = _dirty(top)
         rows = [f for f in dirty if f in queue[:1]]  # the shared queue; a local queue stays on this machine
         work = [f for f in dirty if f not in queue]
-        bad_files = _foreign_files(top, work, session, projects) if work else []
-        commits, bad_commits = _commits(top, session, default, queue, projects)
+        commits = _commits(top, default, queue)
+        inside = {f for c in commits if not c["neutral"] and session not in c["sessions"] for f in c["files"]}
+        since = min([_commit_time(top, f) for f in work] +
+                    [_commit_time(top, f, commits[0]["sha"] + "~1") for f in inside], default=0)
+        own = _own_edits(session, projects)
+        others = _other_edits({_real(Path(top) / f) for f in {*work, *inside} - set(queue)}, since, session, projects)
+        bad_files = [x for x in (_foreign_file(top, f, own, others) for f in work) if x]
+        lines, bad_commits = _check_commits(top, session, default, commits, own, others, projects)
     except RuntimeError as e:
         return None, [f"{top}: {e}"]
     why = []
@@ -215,7 +301,7 @@ def plan(state, session, projects=None):
     if _behind(top, default):
         return None, [_behind(top, default)]
     return {"top": top, "session": session, "head": state["head"], "commit": groups, "queue": rows,
-            "push": [f"{sha[:7]} {subject}" for sha, subject in commits], "to": default, "dirty": sorted(dirty)}, []
+            "push": lines, "to": default, "dirty": sorted(dirty), "digest": {f: _digest(top, f) for f in dirty}}, []
 
 
 def _behind(top, default):
@@ -248,7 +334,7 @@ def run(p, name):
                sorted(_dirty(top)))
     except RuntimeError as e:
         return str(e)
-    if now != (p["head"], branch, p["dirty"]):
+    if now != (p["head"], branch, p["dirty"]) or any(_digest(top, f) != d for f, d in p["digest"].items()):
         return f"{top} changed after the check: run archive again"
     for group in p["commit"]:
         subject = "dqueue: the decision queue" if group == p["queue"] else f"{name}: work of the session"
