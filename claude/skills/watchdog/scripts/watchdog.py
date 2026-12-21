@@ -60,8 +60,9 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
            --prompt-file F is the kickoff: the prompt says "The kickoff F is the task; <hand-off file> is the state" and
            copies the open steps of F verbatim (numbered lines under "Steps:"; a step runs to the next step or heading;
-           a number used twice: exit 2); the "## Kickoff steps" section of the
-           hand-off file marks a step "done" or "dropped: <reason>" (named in the prompt); an unnamed step is open.
+           a number used twice, two steps lists, or a hand-off step the kickoff lacks: exit 2); the "## Kickoff steps"
+           section of the hand-off file marks a step "done" or "dropped: <reason>" (named in the prompt); an unnamed
+           step is open.
            "dropped" with no reason: exit 2. F or the hand-off file cannot be read: exit 1 (D157)
   ready    --session ID
            mark a successor ready (only then may the old session be archived)
@@ -565,7 +566,7 @@ def _is_git_root(folder):
 
 
 # A hand-off file in a start prompt: HANDOFF.md, HANDOFF-<x>.md, handoff-<x>.md, .claude/docs/handoffs/<x>.md (D160)
-HANDOFF_NAME = re.compile(r"(?i)(?:^|(?<=[\s/\"'`(]))(?:handoffs/\S+|handoff(?:[-_.][^\s/]*)?)\.md")
+HANDOFF_NAME = re.compile(r"(?i)(?:^|(?<=[\s/\"'`(<\[]))(?:handoffs/\S+|handoff(?:[-_.][^\s/]*)?)\.md")
 
 
 def cmd_start(a):
@@ -633,27 +634,44 @@ FENCE = re.compile(r"\s*(```|~~~)")
 
 
 def _steps_head(line):
-    """True for the line that starts the list: "Steps:", "## Steps (in order)", "**Steps:**", "steps:"."""
+    """True for the line that starts the list: "Steps:", "## Steps (in order)", "**Steps:**", "steps:", "## Fix steps"."""
     heading = line.lstrip().startswith("#")
     core = line.strip().strip("#* \t")
-    return bool(re.match(r"(?i)steps\b", core)) and len(core) <= 60 and (heading or core.endswith(":"))
+    return bool(re.search(r"(?i)\bsteps\b", core)) and len(core) <= 60 and (heading or core.endswith(":"))
+
+
+HEADING = re.compile(r" {0,3}#{1,6}(\s|$)")  # a CommonMark ATX heading
 
 
 def kickoff_steps(text):
-    """[(id, verbatim text)]: the numbered steps of the first steps list of a kickoff (D157). After the first step every
-    line belongs to the last step (text, bullets, code, deeper numbered items), so no line is lost; only a Markdown
-    heading outside a code fence ends the list. The indent of the first step is the step level."""
-    steps, inside, level, fence = [], False, None, False
+    """[(id, verbatim text)]: the numbered steps of the steps list of a kickoff (D157). After the first step every
+    line belongs to the last step (text, bullets, code, deeper numbered items), so no line is lost; only a heading
+    outside a code fence ends the list. The indent of the first step is the step level (a tab is 4 spaces).
+    ValueError: a second steps list (the hand-off state could not tell their steps apart)."""
+    steps, state, level, fence = [], "before", None, False
     for line in text.splitlines():
-        if not inside:
-            inside = _steps_head(line)
-            continue
         if FENCE.match(line):
             fence = not fence
-        elif not fence and line.lstrip().startswith("#"):
-            break
-        m = None if fence else STEP.match(line)
-        indent = len(line) - len(line.lstrip())
+            if state == "in" and steps:
+                steps[-1][1] += "\n" + line.rstrip()
+            continue
+        if fence:
+            if state == "in" and steps:
+                steps[-1][1] += "\n" + line.rstrip()
+            continue
+        if state != "in":
+            if _steps_head(line):
+                if state == "after":
+                    raise ValueError(f"a second steps list ({line.strip()!r})")
+                state = "in"
+            continue
+        if HEADING.match(line):
+            if steps and _steps_head(line):
+                raise ValueError(f"a second steps list ({line.strip()!r})")
+            state = "after" if steps else ("in" if _steps_head(line) else "before")
+            continue
+        m = STEP.match(line)
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
         if m and (level is None or indent <= level):
             level = indent if level is None else level
             steps.append([m.group(2).lower(), line.rstrip()])
@@ -680,6 +698,8 @@ def kickoff_block(kickoff, handoff_file):
     does not carry is named "dropped: <reason>"."""
     try:
         steps = kickoff_steps(Path(kickoff).read_text())
+    except ValueError as e:
+        return None, (f"kickoff {kickoff}: {e}; the hand-off state cannot name each step: keep one steps list", 2)
     except OSError as e:
         return None, (f"cannot read the kickoff {kickoff} ({e.strerror}): no successor; give the kickoff of the "
                       f"session as --prompt-file", 1)
@@ -695,6 +715,10 @@ def kickoff_block(kickoff, handoff_file):
     if twice:
         return None, (f"kickoff {kickoff}: step number {', '.join(twice)} is used more than once; the hand-off state "
                       f"cannot name each step: number the steps once each", 2)
+    unknown = sorted(set(state) - set(ids))
+    if unknown:  # a step the parser did not find, or joined to another one: never lose it silently
+        return None, (f"{handoff_file} names kickoff step {', '.join(unknown)}, but the kickoff {kickoff} has only "
+                      f"{', '.join(ids)}: fix the hand-off file or the kickoff", 2)
     open_, dropped = [], []
     for sid, body in steps:
         st, why = state.get(sid, ("open", ""))
@@ -707,6 +731,9 @@ def kickoff_block(kickoff, handoff_file):
             open_.append(body)
     text += (" Open kickoff steps (verbatim; do each one, or name it in your hand-off as dropped: <reason>):\n" +
              "\n".join(open_) + "\n") if open_ else " Open kickoff steps: none (all done or dropped)."
+    done = [sid for sid, _ in steps if state.get(sid, ("open",))[0] == "done"]
+    if done:
+        text += " Done (by the hand-off file): " + ", ".join(done) + "."
     if dropped:
         text += " Dropped by an earlier session: " + "; ".join(dropped) + "."
     return text, None

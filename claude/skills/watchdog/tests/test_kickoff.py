@@ -23,6 +23,12 @@ Use cases:
      (a code fence, 3A., 1.1., "+ " bullets, a "# comment" in a fence lose no step).
  K13 two steps with the same number (Markdown "1. 1. 1."): refused (exit 2), the state cannot match them.
  K14 the list starts at "## Steps (in order)", "**Steps:**", "steps:"; "1)" numbering; an intro line before step 1.
+ K15 only a CommonMark heading (0-3 spaces, 1-6 "#", a space) ends the list: "       # comment" and "#42 is" do not.
+ K16 two steps lists in one kickoff: refused (exit 2). A "Steps:" line in a code fence does not start the list.
+ K17 tabs count as 4 spaces of indent.
+ K18 the hand-off names a step that the kickoff does not have: refused (exit 2).
+ K19 the prompt names the done steps by id.
+ S5 <HANDOFF.md> and [HANDOFF.md] are refused.
 """
 import json
 import sys
@@ -206,6 +212,38 @@ class TestStepLists(HandoffBase):
         self.assertIn("2) b", p)
         self.assertNotIn("1) a", p)  # done
 
+    def test_k15_only_a_commonmark_heading_ends_the_list(self):
+        for kickoff in ("Steps:\n1. Run:\n\n       # set up the venv\n       make\n2. Harvest.\n3. Report.\n",
+                        "Steps:\n1. a\n#42 is the issue.\n2. Harvest.\n3. Report.\n"):
+            with self.subTest(kickoff=kickoff):
+                p = self.steps(kickoff)
+                self.assertIn("2. Harvest.", p)
+                self.assertIn("3. Report.", p)
+
+    def test_k16_two_lists_are_refused(self):
+        r, _, _ = self.handoff("## Steps to reproduce\n1. open\n2. click\n## Fix steps\n1. write test\n2. fix\n",
+                               "## Kickoff steps\n\n- 1: done\n")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("steps list", r.stderr)
+
+    def test_k16_a_steps_line_in_a_fence_does_not_start(self):
+        p = self.steps("```\nSteps:\n1. example\n```\n## Steps\n1. real a\n2. real b\n")
+        self.assertIn("2. real b", p)
+
+    def test_k17_tabs(self):
+        p, _, _ = self.prompt("Steps:\n\t1. a\n    2. b\n", "## Kickoff steps\n\n- 1: done\n")
+        self.assertIn("2. b", p)
+
+    def test_k18_an_unknown_step_in_the_handoff_is_refused(self):
+        r, _, _ = self.handoff("Steps:\n1. a\n   2. b\n", "## Kickoff steps\n\n- 1: done\n- 2: open\n")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("2", r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
+
+    def test_k19_done_steps_are_named(self):
+        p, _, _ = self.prompt()
+        self.assertIn("Done (by the hand-off file): 1, 2, 3.", p)
+
     def test_k11_handoff_file_cannot_be_read(self):
         r, _, h = self.handoff(KICKOFF, None)
         self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
@@ -229,6 +267,12 @@ class TestStartIsNotForSuccessors(StartBase):
                 r = self.start("--title", WORK, "--first-prompt", text)
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
                 self.assertIn("watchdog.py handoff", r.stderr)
+
+    def test_s5_bracketed_names_are_refused(self):
+        for text in ("Read <HANDOFF.md> first.", "Read [HANDOFF.md](x) first."):
+            with self.subTest(text=text):
+                r = self.start("--title", WORK, "--first-prompt", text)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
 
     def test_s4_a_name_that_only_contains_handoff_still_starts(self):
         r = self.start("--title", WORK, "--first-prompt",
