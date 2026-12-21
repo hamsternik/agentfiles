@@ -6,12 +6,14 @@
                                                             # (exit 2, 4, 5, 126, 127 on main = cannot start: no pass)
     pipelinev2 suite  <slug> -- <cmd...>                     # a suite that must pass on the branch (repeatable)
     pipelinev2 verify <slug> --verifier <who> --scenario <text>   # run by an independent verifier, writes the verdict
-    pipelinev2 merge  <slug> [--message M]                  # only with a pass verdict for the current branch and main
+    pipelinev2 merge  <slug> [--message M] [--push]         # only with a pass verdict for the current branch and main;
+                                                            # local only: --push (on the owner's word) also pushes main
     pipelinev2 pr     <slug> [--message M]                  # same checks, then push the branch + gh pr create; main untouched
     pipelinev2 status [<slug>] [--json]
 
 `merge` is the finish of a project that does not say otherwise. A project with `pipelinev2_finish: pr` in its
-`.agent/project.yaml` (pull request for every change) finishes with `pr`: `merge` then does `pr`.
+`.agent/project.yaml` (pull request for every change) finishes with `pr`: `merge` then does `pr`. `pr` always pushes the
+fix branch (the pull request needs it) and never pushes main, also with --push. No other command pushes.
 
 `--file P`: a file of the branch (a new test) that the repro needs; verify copies it into the main checkout.
 Commands run in clean detached checkouts (never in the shared checkout); `{root}` in a command is that checkout.
@@ -23,6 +25,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -350,6 +353,8 @@ def cmd_merge(repo, a):
 def merge_in(repo, a, s, v, mc):
     upstream = git(mc, "rev-parse", "--abbrev-ref", "main@{upstream}", check=False)
     upstream = upstream.stdout.strip() if upstream.returncode == 0 else ""
+    if a.push and not upstream:
+        raise Refused("--push: main has no upstream; set one, or merge without --push")
     if upstream:
         remote = upstream.split("/", 1)[0]
         git(mc, "fetch", "-q", remote)
@@ -365,10 +370,16 @@ def merge_in(repo, a, s, v, mc):
         git(mc, "merge", "--abort", check=False)
         raise Refused(f"the merge stopped (local changes or a conflict in {mc}): {p.stderr.strip() or p.stdout.strip()}")
     merged = repo.sha("main")
-    pushed = "no upstream"
-    if upstream:
+    pushed = "not pushed (main has no upstream)"
+    if upstream and not a.push:                      # D18 A: a push needs the owner's word
+        ahead = git(mc, "rev-list", "--count", f"{upstream}..main")
+        pushed = (f"NOT pushed, {ahead} commit(s) ahead of {upstream}; on the owner's word: "
+                  f"git -C {shlex.quote(str(repo.root))} push {remote} main")
+    failed = False
+    if a.push:
         p = git(mc, "push", "-q", remote, "main", check=False)
-        pushed = "pushed" if p.returncode == 0 else f"PUSH FAILED: {p.stderr.strip()}"
+        failed = p.returncode != 0
+        pushed = f"PUSH FAILED: {p.stderr.strip()}" if failed else "pushed"
     wt = Path(s["worktree"])
     removed = "kept"
     if wt.exists() and git(mc, "worktree", "remove", str(wt), check=False).returncode == 0:
@@ -376,8 +387,8 @@ def merge_in(repo, a, s, v, mc):
         removed = "removed"
     s.update({"merged": merged, "merged_at": now(), "push": pushed})
     repo.save(a.slug, s)
-    print(f"merged {a.slug}: main {merged[:7]} · {pushed} · worktree {removed}")
-    return 0 if pushed in ("pushed", "no upstream") else 1
+    print(f"merged {a.slug}: main {merged[:7]} · worktree {removed} · {pushed}")
+    return 1 if failed else 0
 
 
 def cmd_status(repo, a):
@@ -409,6 +420,7 @@ def main(argv=None):
     p = sub.add_parser("verify"); p.add_argument("slug"); p.add_argument("--verifier", required=True)
     p.add_argument("--scenario", required=True)
     p = sub.add_parser("merge"); p.add_argument("slug"); p.add_argument("--message")
+    p.add_argument("--push", action="store_true", help="also push main (only on the owner's word)")
     p = sub.add_parser("pr"); p.add_argument("slug"); p.add_argument("--message")
     p = sub.add_parser("status"); p.add_argument("slug", nargs="?"); p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

@@ -195,8 +195,8 @@ class TestWorkSession(StartBase):
         """The commit is part of the job; the push follows the project's push policy (owner 2026-12-15)."""
         b = wd.DONE_BLOCK
         for must in ("Done =", "make test", "make lint", "commit", "without asking", "push policy", "CLAUDE.md",
-                     "only on the owner's word", "force-push", "--no-verify", "domain or requirement gap",
-                     "database write", "site request", "delete", "budget number"):
+                     "only on the owner's word", "its `--push` needs the same word", "force-push", "--no-verify",
+                     "domain or requirement gap", "database write", "site request", "delete", "budget number"):
             self.assertIn(must, b)
         self.assertNotIn("Ask for the commit", b)
         self.assertNotIn("no commit", b.lower())
