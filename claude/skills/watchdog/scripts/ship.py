@@ -8,8 +8,8 @@ shipped (their merge needs a check), a pull request project gets no push to main
 
 Own work, from the transcript of the session and its sub-agents:
 - a dirty file: an Edit/Write/NotebookEdit call that did not fail, later than the last commit of that file, and no
-  such call of another session. One of these calls must have found the file as the last commit has it, and nothing
-  may have changed the file after the last one. A change by a shell command is not seen: it refuses.
+  such call of another session. From the last of these calls that found the file as the last commit has it, each next
+  call must find what the one before it wrote, and the file must still hold what the last one wrote. A change by a shell command is not seen: it refuses.
 - a commit: made while a `git commit` command of the session ran, with its subject line in the command or its id in the
   "[branch id]" line of the output; or made by run() for this session (TRAILER). A file in it that another session
   changed refuses. A file that no edit tool of the session changed is named in the dry run: the session committed it
@@ -100,19 +100,19 @@ def _calls(path, needles=None):
 
 
 def _edits(path, needles=None):
-    """(file, the time of the edit, its toolUseResult) of each edit call of one transcript."""
+    """(file, the time of the edit, its toolUseResult, the tool name, its input) of each edit call of one transcript."""
     for name, given, _, end, _, done in _calls(path, needles):
         f = given.get(EDITS.get(name, ""))
         if isinstance(f, str) and f:
-            yield _real(f), end, done
+            yield _real(f), end, done, name, given
 
 
 def _own_edits(session, projects):
-    """{file: [(time, toolUseResult)], oldest first} of the session and its sub-agents."""
+    """{file: [(time, toolUseResult, tool name, input)], oldest first} of the session and its sub-agents."""
     out = {}
     for p in _files_of(session, projects):
-        for f, t, done in _edits(p):
-            out.setdefault(f, []).append((t, done))
+        for f, t, done, name, given in _edits(p):
+            out.setdefault(f, []).append((t, done, name, given))
     return {f: sorted(edits, key=lambda e: e[0]) for f, edits in out.items()}
 
 
@@ -128,7 +128,7 @@ def _other_edits(files, since, session, projects):
                 continue
         except OSError:
             continue
-        for f, t, _ in _edits(p, needles):
+        for f, t, *_ in _edits(p, needles):
             if f in files:
                 out.setdefault(f, []).append((t, p.parent.parent.name if p.parent.name == "subagents" else p.stem))
     return out
@@ -140,15 +140,37 @@ def _commit_time(top, rel, rev="HEAD"):
     return int(out) if out else 0
 
 
+def _same(text, data):
+    """True when the text of a transcript is the bytes of a file (line ends aside)."""
+    return isinstance(text, str) and data is not None and \
+        text.replace("\r\n", "\n").encode("utf-8", "surrogateescape") == data.replace(b"\r\n", b"\n")
+
+
+def _head_bytes(top, rel):
+    """The bytes of the file in HEAD; None when HEAD has no such file."""
+    r = subprocess.run(["git", "-C", str(top), "cat-file", "blob", f"HEAD:{rel}"], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
 def _clean_start(top, rel, done):
     """True when the edit call found the file as HEAD has it (its toolUseResult keeps the text before the edit)."""
     if not isinstance(done, dict):
         return False
-    before = done.get("originalFile")
-    code, text, _ = _git(top, "show", f"HEAD:{rel}")
-    if code:  # not in HEAD: the call must have made the file
-        return before is None and done.get("type") == "create"
-    return isinstance(before, str) and before.replace("\r\n", "\n") == text
+    head = _head_bytes(top, rel)
+    if head is None:  # not in HEAD: the call must have made the file
+        return done.get("originalFile") is None and done.get("type") == "create"
+    return _same(done.get("originalFile"), head)
+
+
+def _after(name, given, done):
+    """The text that the edit call wrote, or None when it cannot be known."""
+    if name == "Write":
+        return given.get("content") if isinstance(given.get("content"), str) else None
+    before = done.get("originalFile") if isinstance(done, dict) else None
+    old, new = given.get("old_string"), given.get("new_string")
+    if name != "Edit" or not all(isinstance(x, str) for x in (before, old, new)) or old not in before:
+        return None
+    return before.replace(old, new) if given.get("replace_all") else before.replace(old, new, 1)
 
 
 def _foreign_file(top, rel, own, others):
@@ -160,13 +182,24 @@ def _foreign_file(top, rel, own, others):
     also = [sid for t, sid in others.get(full, ()) if t >= last]
     if also:
         return f"{rel} (also changed by session {also[0][:8]})"
-    if not any(_clean_start(top, rel, done) for _, done in mine):
+    starts = [n for n, e in enumerate(mine) if _clean_start(top, rel, e[1])]
+    if not starts:
         return f"{rel} (it held other changes before the first edit)"
+    chain = mine[starts[-1]:]
+    for (_, done, name, given), (_, nxt, _, _) in zip(chain, chain[1:]):
+        before = _after(name, given, done)
+        if before is None or not isinstance(nxt, dict) or not _same(before, (nxt.get("originalFile") or "").encode(
+                "utf-8", "surrogateescape")):
+            return f"{rel} (it changed between its edits)"
     try:
+        now = Path(full).read_bytes() if not os.path.islink(full) else None
         late = os.lstat(full).st_mtime > mine[-1][0] + SLACK
     except OSError:
-        late = True  # deleted: no edit tool does that
-    return f"{rel} (changed after its last edit)" if late else ""
+        now, late = None, True  # deleted: no edit tool does that
+    _, done, name, given = chain[-1]
+    if late or not _same(_after(name, given, done), now):
+        return f"{rel} (changed after its last edit)"
+    return ""
 
 
 def _made_by(command, text, sha, subject):

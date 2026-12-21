@@ -1025,6 +1025,8 @@ def _launch(a):
             if state not in steps.IDLE:
                 return _err(f"session {a.session} is {state}: nothing committed or pushed; run archive again when it is "
                             f"idle", 11)
+            for line in ship.describe(d["_ship"]):  # what the owner's word ships, also without a dry run first
+                print(line, file=sys.stderr)
             why = ship.run(d["_ship"], base_title(d["name"]))
             if why:
                 return _err(f"session {a.session} ({d['name']!r}) is not archived: {why} (ask the owner)", 2)

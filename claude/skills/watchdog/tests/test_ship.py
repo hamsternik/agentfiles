@@ -32,7 +32,10 @@ CASES = """use cases of the commit and push in `archive --yes`:
  11 its own commit that holds a file its edit tools did not change               -> named in the dry run; refused when
                                                                                     another session changed that file
  12 a commit of another in the same seconds: a part of the subject, an id that a later command prints -> refused
- 13 a merge in progress                                                          -> refused, named"""
+ 13 a merge in progress                                                          -> refused, named
+ 14 a change of the owner between two edits, a file that is not UTF-8, a name with glob characters
+                                                                                 -> refused / refused / shipped
+ 15 --yes                                                                        -> prints the list before the push"""
 
 
 def setUpModule():
@@ -75,9 +78,10 @@ class ShipBase(ArchiveBase):
     def edit(self, rel, text="work\n", **kw):
         p = self.main / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        before = p.read_text() if p.exists() else None
+        if "done" not in kw:
+            before = p.read_text() if p.exists() else None
+            kw["done"] = {"type": "create" if before is None else "update", "originalFile": before}
         p.write_text(text)
-        kw.setdefault("done", {"type": "create" if before is None else "update", "originalFile": before})
         self.tool("Write", {"file_path": str(p), "content": text}, **kw)
 
     def commit(self, rel, message, session=WORK_ID, command=None):
@@ -410,6 +414,44 @@ class TestMixedWork(ShipBase):
         git(self.main, "merge", "-q", "--no-ff", "--no-commit", git(self.wt, "rev-parse", "HEAD"))
         self.edit("a.txt")
         self.assert_refused("merge is in progress")
+
+
+class TestRoundTwo(ShipBase):
+    """The gaps of the second check of 2026-12-21."""
+
+    def test_a_change_of_the_owner_between_two_edits(self):
+        self.edit("a.txt", "one\n")
+        (self.main / "a.txt").write_text("one\nowner\n")
+        self.edit("a.txt", "one\nowner\ntwo\n")
+        self.assert_refused("a.txt (it changed between its edits)")
+
+    def test_an_edit_call_is_followed_through(self):
+        self.edit("a.txt", "one\ntwo\n")
+        p = self.main / "a.txt"
+        p.write_text("one\nTWO\n")
+        self.tool("Edit", {"file_path": str(p), "old_string": "two", "new_string": "TWO"},
+                  done={"originalFile": "one\ntwo\n"})
+        self.assert_shipped()
+
+    def test_a_file_that_is_not_utf8(self):
+        (self.main / "l.txt").write_bytes(b"caf\xe9\n")
+        git(self.main, "add", "-A")
+        git(self.main, "commit", "-qm", "latin")
+        git(self.main, "push", "-q", "origin", "main")
+        self.edit("l.txt", "cafe\n", done={"type": "update", "originalFile": "caf\ufffd\n"})
+        self.assert_refused("l.txt (it held other changes before the first edit)")
+
+    def test_a_new_file_with_glob_characters(self):
+        self.edit("[gl*ob].txt")
+        self.assert_shipped()
+
+    def test_yes_prints_the_list_before_the_push(self):
+        self.commit("b.txt", "mine")
+        self.edit("a.txt")
+        self.assert_shipped()
+        err = self.err.read_text()
+        self.assertLess(err.index("not by its edit tools: b.txt"), err.index("committed and pushed"))
+        self.assertIn("commit a.txt", err)
 
 
 class TestDryRun(ShipBase):
