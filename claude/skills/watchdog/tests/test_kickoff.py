@@ -16,6 +16,9 @@ Use cases:
  S1 start --prompt-file is a usage error (exit 64) that names --first-prompt and `watchdog.py handoff`.
  S2 start --first-prompt that names a HANDOFF file is refused (exit 2) and names `watchdog.py handoff`.
  S3 start --first-prompt "Read <prompt file> first." still starts.
+ K10 blank lines between steps, a non-indented sub-bullet, an indented list, indented numbered sub-items: no step lost.
+ K11 the hand-off file cannot be read (with a kickoff): refused (exit 1); done steps never come back as open silently.
+ S4 a prompt file whose name only contains "handoff" (x-handoff-y.md) still starts.
 """
 import json
 import sys
@@ -144,6 +147,40 @@ class TestKickoffSteps(HandoffBase):
         self.assertNotIn("Open kickoff steps", p)
 
 
+class TestStepLists(HandoffBase):
+    def steps(self, kickoff):
+        p, _, _ = self.prompt(kickoff, "## Kickoff steps\n\n- 1: done\n")
+        return p
+
+    def test_k10_blank_lines_between_steps(self):
+        p = self.steps("## Steps\n\n1. Confirm.\n\n2. Run the check.\n\n3. Harvest.\n\nCost rules: none.\n")
+        self.assertIn("2. Run the check.", p)
+        self.assertIn("3. Harvest.", p)
+        self.assertNotIn("Cost rules", p)
+
+    def test_k10_a_sub_bullet_stays_with_its_step(self):
+        p = self.steps("Steps:\n1. a\n- sub of 1\n2. b\n- sub of 2\n3. c\n")
+        self.assertIn("2. b\n- sub of 2", p)
+        self.assertIn("3. c", p)
+
+    def test_k10_an_indented_list(self):
+        p = self.steps("Steps:\n  1. a\n  2. b\n  3. c\n")
+        self.assertIn("2. b", p)
+        self.assertIn("3. c", p)
+        self.assertNotIn("do all of it", p)
+
+    def test_k10_indented_numbered_sub_items(self):
+        p = self.steps("Steps:\n1. Do X:\n   1. x one\n   2. x two\n2. Do Y.\n")
+        self.assertNotIn("x one", p)  # a part of step 1 (done)
+        self.assertIn("2. Do Y.", p)
+
+    def test_k11_handoff_file_cannot_be_read(self):
+        r, _, h = self.handoff(KICKOFF, None)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn(str(h), r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
+
+
 class TestStartIsNotForSuccessors(StartBase):
     def test_s1_prompt_file_is_a_usage_error(self):
         r = self.start("--title", WORK, "--prompt-file", "docs/x.md")
@@ -160,6 +197,11 @@ class TestStartIsNotForSuccessors(StartBase):
                 r = self.start("--title", WORK, "--first-prompt", text)
                 self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
                 self.assertIn("watchdog.py handoff", r.stderr)
+
+    def test_s4_a_name_that_only_contains_handoff_still_starts(self):
+        r = self.start("--title", WORK, "--first-prompt",
+                       "Read .claude/docs/prompts/foodmaxx-full-harvest-handoff-20261214.md first.")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_s3_a_prompt_file_by_name_still_starts(self):
         r = self.start("--title", WORK, "--first-prompt", "Read .claude/docs/prompts/agentfiles-prompt-x.md first.")

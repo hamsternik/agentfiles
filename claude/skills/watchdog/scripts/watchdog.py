@@ -61,7 +61,7 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            --prompt-file F is the kickoff: the prompt says "The kickoff F is the task; <hand-off file> is the state" and
            copies the open steps of F (numbered lines under "Steps:") verbatim; the "## Kickoff steps" section of the
            hand-off file marks a step "done" or "dropped: <reason>" (named in the prompt); an unnamed step is open.
-           "dropped" with no reason: exit 2. F cannot be read: exit 1 (D157)
+           "dropped" with no reason: exit 2. F or the hand-off file cannot be read: exit 1 (D157)
   ready    --session ID
            mark a successor ready (only then may the old session be archived)
   archive  --session ID [--caller ID] [--verify] [--keep-worktree] [FRONT-END] [--yes]   (`retire` is its alias)
@@ -564,7 +564,7 @@ def _is_git_root(folder):
 
 
 # A hand-off file in a start prompt: HANDOFF.md, HANDOFF-<x>.md, handoff-<x>.md, .claude/docs/handoffs/<x>.md (D160)
-HANDOFF_NAME = re.compile(r"(?i)\bhandoff(?:s/\S+|[^\s/]*)\.md")
+HANDOFF_NAME = re.compile(r"(?i)(?:^|(?<=[\s/\"'`(]))(?:handoffs/\S+|handoff(?:[-_.][^\s/]*)?)\.md")
 
 
 def cmd_start(a):
@@ -627,23 +627,28 @@ def new_form(title, project_dir):
                                           machine=machine if machine in ("master", "slave") else None))
 
 
-STEP = re.compile(r"(\d+[a-z]?)\.\s+\S")
+STEP = re.compile(r"(\s*)(\d+[a-z]?)\.\s+\S")
 
 
 def kickoff_steps(text):
-    """[(id, verbatim text)]: the numbered lines of the first "Steps:" list of a kickoff, each with its indented lines.
-    The list ends at a blank line or at a line that is neither indented nor a step."""
-    steps, inside = [], False
+    """[(id, verbatim text)]: the numbered lines of the first "Steps:" list of a kickoff, each with its lines: deeper
+    indented lines and "- " / "* " bullets. The indent of the first step is the step level. Blank lines do not end the
+    list; a heading or any other line does."""
+    steps, inside, level = [], False, None
     for line in text.splitlines():
         if not inside:
             inside = re.fullmatch(r"\s*(#+\s*)?Steps:?\s*", line) is not None
             continue
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
         m = STEP.match(line)
-        if m:
-            steps.append([m.group(1), line.rstrip()])
-        elif steps and line[:1].isspace() and line.strip():
+        if m and (level is None or indent <= level):
+            level = indent if level is None else level
+            steps.append([m.group(2), line.rstrip()])
+        elif steps and (indent > level or re.match(r"\s*[-*]\s", line)):
             steps[-1][1] += "\n" + line.rstrip()
-        elif steps or line.strip():
+        else:
             break
     return [tuple(x) for x in steps]
 
@@ -671,8 +676,8 @@ def kickoff_block(kickoff, handoff_file):
                       f"session as --prompt-file", 1)
     try:
         state = kickoff_state(Path(handoff_file).read_text())
-    except OSError:
-        state = {}  # no state: every step is open
+    except OSError as e:  # no state would bring done steps back as open
+        return None, (f"cannot read the hand-off file {handoff_file} ({e.strerror}): no successor; write it first", 1)
     text = f" The kickoff {kickoff} is the task; {handoff_file} is the state."
     if not steps:
         return text + " The kickoff has no numbered steps under \"Steps:\": do all of it.", None
