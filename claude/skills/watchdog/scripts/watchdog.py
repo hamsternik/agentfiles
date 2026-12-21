@@ -34,6 +34,7 @@ import context  # noqa: E402
 import archive  # noqa: E402
 import board  # noqa: E402
 import guard  # noqa: E402
+import ship  # noqa: E402
 import stophook  # noqa: E402
 import project  # noqa: E402
 
@@ -62,7 +63,12 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
            its branch is not merged into origin/main (a squash merge counts: same tree as a commit of origin/main,
            or `git cherry` shows no patch left), or another live session shares the worktree (no --force).
-           In the main checkout, changes and unpushed commits of only the decision queue file (dqueue) do not refuse;
+           In the main checkout, changes and unpushed commits of only the decision queue file (dqueue) do not refuse.
+           In the main checkout on main, --yes (with a front-end that acts) commits and pushes the session's own work and
+           the queue file before the /exit (rules.md rule 10): the files its edit tools changed and its own commits. The
+           dry run lists them. A file or commit that is not known as its work (also a change by a shell command, or a
+           file that another session changed too), a failed hook or push, new commits on origin/main, or a pull request
+           project refuses. Never force, never --no-verify;
            --keep-worktree: only end the session (no git check, the worktree and branch stay, the board says done);
            --remove-worktree: the owner's explicit clean-up step (rules.md rule 12): run it only on his "clean up" for
            that worktree. The session is archived as above, then the worktree folder is MOVED to
@@ -752,7 +758,7 @@ def cmd_archive(a):
             return _err("--keep-worktree and --remove-worktree are for a work session; a hand-off has no worktree", 2)
         return cmd_retire(a)
     state = None if a.keep_worktree else archive.git_state(target.get("cwd"))  # kept: no git check, no removal
-    cleanup = None
+    cleanup, shipping = None, None
     if a.remove_worktree:  # the owner's clean-up step (rules.md rule 12): the folder goes to the Trash
         found = archive.users(state["top"], archive.family(target["pid"])) if state and state["linked"] else []
         trash_root = os.environ.get("WATCHDOG_TRASH") or os.path.expanduser("~/.Trash")
@@ -762,7 +768,7 @@ def cmd_archive(a):
                    "tracked": state["tracked"], "untracked": state["untracked"], "ignored": state["ignored"],
                    "users": found or []} if state else {}
     else:
-        why = archive.refusals(state)
+        shipping, why = ship.plan(state, a.session)  # the work of the session and the queue file (rules.md rule 10)
     if state and state["linked"]:  # another live session in the same worktree would lose its folder
         for d in live_entries():
             cwd = Path(d.get("cwd") or "").resolve()
@@ -778,14 +784,15 @@ def cmd_archive(a):
     else:
         gone = archive.plan(state) if state else {"remove_worktree": None, "delete_branch": None, "main": None}
     data = {"session": a.session, "pid": target["pid"], "name": name, "new_name": name, "type": ["/exit"],
-            "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")}, "_plan": gone}
-    steps_text = "; ".join(["type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone),
+            "archive": {k: gone[k] for k in ("remove_worktree", "delete_branch")},
+            "ship": ship.public(shipping), "_plan": gone, "_ship": shipping}
+    steps_text = "; ".join([*ship.describe(shipping), "type `/exit`, Enter", "rename the window archived-<label>", *archive.describe(gone),
                             *(["the worktree stays (--keep-worktree)"] if a.keep_worktree else [])])
     if cleanup:
         data["cleanup"] = cleanup
         steps_text += "; " + "; ".join(
             f"{k}: {', '.join(map(str, cleanup[k]))}" for k in ("tracked", "untracked", "ignored") if cleanup[k])
-    data_out = {k: v for k, v in data.items() if k != "_plan"}
+    data_out = {k: v for k, v in data.items() if k not in ("_plan", "_ship")}
     _out(a, data_out, f"archive {name} (pid {target['pid']}): {steps_text}")
     a.decision = data
     return 0
@@ -1012,6 +1019,15 @@ def _launch(a):
             return steps.start(launcher, plan, plan["name"], wait_name, wait)
         if a.frontend == "rex" and a.yes:  # a dry run changes nothing
             launcher.restore_label(a.project_dir)
+        if d.get("_ship") and a.yes:  # commit and push before the /exit: a refusal leaves the session as it is
+            state = live_by_session().get(a.session, {}).get("status")
+            if state not in steps.IDLE:
+                return _err(f"session {a.session} is {state}: nothing committed or pushed; run archive again when it is "
+                            f"idle", 11)
+            why = ship.run(d["_ship"], base_title(d["name"]))
+            if why:
+                return _err(f"session {a.session} ({d['name']!r}) is not archived: {why} (ask the owner)", 2)
+            print(f"committed and pushed to {d['_ship']['to']}", file=sys.stderr)
         if d.get("_plan"):  # a work session: no rename, then the git side
             code = steps.retire(launcher, d, a.yes, verified=lambda: True, alive=_alive, descends=descends,
                                 status=lambda: live_by_session().get(a.session, {}).get("status"),
