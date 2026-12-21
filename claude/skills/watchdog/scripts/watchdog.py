@@ -61,7 +61,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
   archive  --session ID [--caller ID] [--verify] [--keep-worktree] [FRONT-END] [--yes]   (`retire` is its alias)
            archive a session that is done. A WORK session: refused when its worktree is dirty or holds ignored files,
            its branch is not merged into origin/main (a squash merge counts: same tree as a commit of origin/main,
-           or `git cherry` shows no patch left), or another live session shares the worktree (no --force);
+           or `git cherry` shows no patch left), or another live session shares the worktree (no --force).
+           In the main checkout, changes and unpushed commits of only the decision queue file (dqueue) do not refuse;
            --keep-worktree: only end the session (no git check, the worktree and branch stay, the board says done);
            --remove-worktree: the owner's explicit clean-up step (rules.md rule 12): run it only on his "clean up" for
            that worktree. The session is archived as above, then the worktree folder is MOVED to
