@@ -139,6 +139,190 @@ class TestRefusals(ArchiveBase):
         self.assertEqual(self.archive("--force").returncode, 64)
 
 
+class TestQueueFile(ArchiveBase):
+    """The decision queue file belongs to the watchdog, not to the session: in the shared (main) checkout a change or an
+    unpushed commit of only .dqueue/queue.md (or queue.local.md) does not refuse. Anything else still does."""
+
+    CASES = """use cases of the queue file in `archive`:
+  1 main checkout, only queue.md modified / staged / untracked / queue.local.md      -> archived
+  2 main checkout, queue.md and another file dirty (also a rename, a look-alike)     -> refused
+  3 main checkout, unpushed commits of queue.md only, also after a merge of main     -> archived
+  4 main checkout, an unpushed commit of another path (also reverted, or in a merge) -> refused
+  5 a linked worktree: queue.md dirty or unmerged                                    -> refused, as before
+  6 a session in a subfolder of the main checkout                                    -> the same as at the top
+  7 the names of the queue files come from the dqueue tool; no dqueue tool           -> strict"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        print(cls.CASES)
+
+    def setUp(self):
+        super().setUp()
+        self.q = self.main / ".dqueue" / "queue.md"
+        self.q.parent.mkdir()
+        self.q.write_text("| D1 |\n")
+        (self.q.parent / "config.toml").write_text("# dqueue\n")
+        self.commit("queue")
+        git(self.main, "push", "-q", "origin", "main")
+
+    def commit(self, message, cwd=None):
+        git(cwd or self.main, "add", "-A")
+        git(cwd or self.main, "commit", "-qm", message)
+
+    def add_row(self, n=2, cwd=None):
+        with open((cwd or self.main) / ".dqueue" / "queue.md", "a") as f:
+            f.write(f"| D{n} |\n")
+
+    def assert_archived(self, cwd=None):
+        self.entry(WORK_ID, "fix x #cccccccc", cwd or self.main)
+        r = self.archive()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["archive"], {"remove_worktree": None, "delete_branch": None})
+
+    def assert_refused(self, word, cwd=None, *flags):
+        self.entry(WORK_ID, "fix x #cccccccc", cwd or self.main)
+        r = self.archive(*flags)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(word, r.stderr)
+
+    def test_a_modified_queue_does_not_refuse(self):  # shelf-crawl, 2026-12-21: only ` M .dqueue/queue.md`
+        self.add_row()
+        self.assert_archived()
+
+    def test_a_staged_queue_does_not_refuse(self):
+        self.add_row()
+        git(self.main, "add", ".")
+        self.assert_archived()
+
+    def test_an_untracked_queue_does_not_refuse(self):
+        git(self.main, "rm", "-rq", ".dqueue")
+        self.commit("no queue")
+        git(self.main, "push", "-q", "origin", "main")
+        self.q.parent.mkdir(exist_ok=True)
+        self.q.write_text("| D1 |\n")
+        self.assert_archived()
+
+    def test_a_local_queue_that_is_not_ignored_does_not_refuse(self):
+        (self.q.parent / "queue.local.md").write_text("| D1 |\n")
+        self.assert_archived()
+
+    def test_a_session_in_a_subfolder(self):
+        (self.main / "sub").mkdir()
+        self.add_row()
+        self.assert_archived(self.main / "sub")
+
+    def test_another_dirty_file_outside_the_subfolder_refuses(self):
+        (self.main / "sub").mkdir()
+        (self.main / "a.txt").write_text("changed\n")
+        self.assert_refused("uncommitted", self.main / "sub")
+
+    def test_the_queue_and_another_file_refuse(self):
+        self.add_row()
+        (self.main / "a.txt").write_text("changed\n")
+        self.assert_refused("uncommitted")
+
+    def test_the_queue_and_an_untracked_file_refuse(self):
+        self.add_row()
+        (self.main / "new.txt").write_text("new\n")
+        self.assert_refused("uncommitted")
+
+    def test_another_file_in_the_queue_folder_refuses(self):
+        (self.q.parent / "config.toml").write_text("# changed\n")
+        self.assert_refused("uncommitted")
+
+    def test_a_queue_file_in_another_folder_refuses(self):
+        other = self.main / "docs" / ".dqueue"
+        other.mkdir(parents=True)
+        (other / "queue.md").write_text("x\n")
+        self.assert_refused("uncommitted")
+
+    def test_a_file_moved_onto_the_queue_refuses(self):
+        git(self.main, "mv", "-f", "a.txt", ".dqueue/queue.md")
+        self.assert_refused("uncommitted")
+
+    def test_unpushed_queue_commits_do_not_refuse(self):
+        for n in (2, 3):
+            self.add_row(n)
+            self.commit(f"queue D{n}")
+        self.add_row(4)  # and a new row that is not committed
+        self.assert_archived()
+
+    def test_a_queue_commit_after_a_merge_of_origin_main_does_not_refuse(self):
+        self.push_from_elsewhere()
+        self.add_row()
+        self.commit("queue D2")
+        git(self.main, "merge", "-q", "--no-edit", "origin/main")
+        self.assert_archived()
+
+    def push_from_elsewhere(self):
+        """origin/main gets a commit of another file that the local main does not have."""
+        git(self.main, "worktree", "add", "-q", "--detach", str(self.wt))
+        (self.wt / "other.txt").write_text("other\n")
+        self.commit("other", self.wt)
+        git(self.wt, "push", "-q", "origin", "HEAD:main")
+        git(self.main, "fetch", "-q", "origin")
+
+    def test_a_merge_that_holds_another_change_refuses(self):
+        self.push_from_elsewhere()
+        self.add_row()
+        self.commit("queue D2")
+        git(self.main, "merge", "-q", "--no-commit", "origin/main")
+        (self.main / "a.txt").write_text("hidden in the merge\n")
+        self.commit("merge")
+        self.assert_refused("not merged")
+
+    def test_an_unpushed_commit_of_another_path_refuses(self):
+        self.add_row()
+        self.commit("queue D2")
+        (self.main / "a.txt").write_text("work\n")
+        self.commit("work")
+        self.assert_refused("not merged")
+
+    def test_one_commit_of_the_queue_and_another_path_refuses(self):
+        self.add_row()
+        (self.main / "a.txt").write_text("work\n")
+        self.commit("work and queue")
+        self.assert_refused("not merged")
+
+    def test_another_path_that_was_reverted_still_refuses(self):  # the commit is only here
+        (self.main / "a.txt").write_text("work\n")
+        self.commit("work")
+        git(self.main, "revert", "--no-edit", "HEAD")
+        self.add_row()
+        self.commit("queue D2")
+        self.assert_refused("not merged")
+
+    def test_a_linked_worktree_with_a_dirty_queue_refuses(self):  # git worktree remove would refuse, after the /exit
+        self.worktree()
+        self.add_row(cwd=self.wt)
+        self.assert_refused("uncommitted", self.wt)
+
+    def test_a_linked_worktree_with_an_unmerged_queue_commit_refuses(self):  # its branch would be deleted
+        self.worktree()
+        self.add_row(cwd=self.wt)
+        self.commit("queue D2", self.wt)
+        self.assert_refused("not merged", self.wt)
+
+    def test_remove_worktree_stays_strict(self):
+        self.worktree()
+        self.add_row(cwd=self.wt)
+        self.assert_refused("tracked changes", self.wt, "--remove-worktree")
+        self.commit("queue D2", self.wt)
+        self.assert_refused("not merged", self.wt, "--remove-worktree")
+
+    def test_the_names_come_from_the_dqueue_tool(self):
+        import archive
+        self.assertEqual(archive.queue_files(), (".dqueue/queue.md", ".dqueue/queue.local.md"))
+        self.assertEqual(archive.queue_files(self.root / "no-dqueue.py"), ())
+
+    def test_without_the_dqueue_tool_the_check_is_strict(self):
+        import archive
+        self.add_row()
+        with mock.patch.object(archive, "queue_files", return_value=()):
+            self.assertIn("uncommitted", archive.refusals(archive.git_state(self.main))[0])
+
+
 class TestPlan(ArchiveBase):
     def test_a_session_in_the_main_checkout_removes_nothing(self):
         self.entry(WORK_ID, "fix x #cccccccc", self.main)
