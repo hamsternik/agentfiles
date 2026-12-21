@@ -29,6 +29,7 @@ Use cases:
  K18 the hand-off names a step that the kickoff does not have: refused (exit 2).
  K19 the prompt names the done steps by id.
  S5 <HANDOFF.md> and [HANDOFF.md] are refused.
+ K20 the kickoff has no steps list, but the hand-off names steps: refused (exit 2), not "do all of it".
 """
 import json
 import sys
@@ -130,7 +131,7 @@ class TestKickoffSteps(HandoffBase):
         self.assertNotIn("Dropped by an earlier session", p)
 
     def test_k6_no_steps_list(self):
-        p, k, _ = self.prompt("# Kickoff\n\nTask: do the load.\n", STATE)
+        p, k, _ = self.prompt("# Kickoff\n\nTask: do the load.\n", "# Hand-off\n\n## State\n\n- clean\n")
         self.assertIn(f"The kickoff {k} is the task", p)
         self.assertIn("no numbered steps under \"Steps:\"", p)
 
@@ -243,6 +244,11 @@ class TestStepLists(HandoffBase):
     def test_k19_done_steps_are_named(self):
         p, _, _ = self.prompt()
         self.assertIn("Done (by the hand-off file): 1, 2, 3.", p)
+
+    def test_k20_no_steps_list_but_named_steps_is_refused(self):
+        r, _, _ = self.handoff("# K\n\n1. a\n2. b\n", "## Kickoff steps\n\n- 1: done\n- 2: done\n")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
 
     def test_k11_handoff_file_cannot_be_read(self):
         r, _, h = self.handoff(KICKOFF, None)

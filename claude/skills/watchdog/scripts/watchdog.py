@@ -708,17 +708,17 @@ def kickoff_block(kickoff, handoff_file):
     except OSError as e:  # no state would bring done steps back as open
         return None, (f"cannot read the hand-off file {handoff_file} ({e.strerror}): no successor; write it first", 1)
     text = f" The kickoff {kickoff} is the task; {handoff_file} is the state."
+    ids = [sid for sid, _ in steps]
+    unknown = sorted(set(state) - set(ids))
+    if unknown:  # a step the parser did not find, or joined to another one: never lose it silently
+        return None, (f"{handoff_file} names kickoff step {', '.join(unknown)}, but the kickoff {kickoff} has "
+                      f"{'only ' + ', '.join(ids) if ids else 'no steps list'}: fix the hand-off file or the kickoff", 2)
     if not steps:
         return text + " The kickoff has no numbered steps under \"Steps:\": do all of it.", None
-    ids = [sid for sid, _ in steps]
     twice = sorted({sid for sid in ids if ids.count(sid) > 1})
     if twice:
         return None, (f"kickoff {kickoff}: step number {', '.join(twice)} is used more than once; the hand-off state "
                       f"cannot name each step: number the steps once each", 2)
-    unknown = sorted(set(state) - set(ids))
-    if unknown:  # a step the parser did not find, or joined to another one: never lose it silently
-        return None, (f"{handoff_file} names kickoff step {', '.join(unknown)}, but the kickoff {kickoff} has only "
-                      f"{', '.join(ids)}: fix the hand-off file or the kickoff", 2)
     open_, dropped = [], []
     for sid, body in steps:
         st, why = state.get(sid, ("open", ""))
