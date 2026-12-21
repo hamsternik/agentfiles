@@ -77,6 +77,7 @@ for anchor in \
   "A work session commits its own work without asking" \
   "It pushes per the project's push policy" \
   "with none, only on the owner's word" \
+  "The word to merge is not the word to push" \
   "triage-inbox" \
   "Bulk AI jobs" \
   "Deleting files" \

@@ -122,6 +122,8 @@ live sessions "report here only", and archives the old session (`watchdog.py arc
 
 A work session commits its own work without asking. It pushes per the project's push policy (its CLAUDE.md); with none, only on the owner's word. The owner's word to archive a session is also his word to commit and push that session's own work and the queue file: `archive --yes` does it, and its dry run lists it first. It refuses anything else. Never force-push. Never `--no-verify`.
 
+The word to merge is not the word to push. `pipelinev2 merge` merges locally only; use `--push` only after the owner's push word in your window.
+
 ## 11. Bulk AI jobs: pilot, model, budget
 
 A bulk AI job = more than 5 sub-agents in all, more than 1 child session, or more than 500 model reads (pictures, pages, rows).
