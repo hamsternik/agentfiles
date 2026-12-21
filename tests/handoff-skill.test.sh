@@ -46,7 +46,7 @@ check "SKILL.md names the limit"                holds "$skill/SKILL.md" "50 %"
 check "SKILL.md has no 40 % limit"              lacks "$skill/SKILL.md" "40 %"
 check "SKILL.md: finish the active tasks first" holds "$skill/SKILL.md" "active tasks"
 check "template exists"                         [ -f "$skill/templates/handoff.md" ]
-for section in "## State" "## Open items" "## Facts" "## Next steps" "## Hand-off steps"; do
+for section in "## State" "## Kickoff steps" "## Open items" "## Facts" "## Next steps" "## Hand-off steps"; do
   check "template has $section"                 holds "$skill/templates/handoff.md" "$section"
 done
 check "skill has no home paths"                lacks "$skill" '/Users/[a-z]'

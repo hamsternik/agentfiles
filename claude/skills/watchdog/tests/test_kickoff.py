@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""A successor prompt carries the open kickoff steps (D157, D160; shelf-crawl audit
+dg-pilot-nf-ing-skip-root-cause-20261221, causes 8 and 10).
+
+Use cases:
+ K1 handoff --prompt-file K --handoff-file H: the prompt says "The kickoff K is the task; H is the state." and copies
+    each open step of K verbatim (with its indented lines).
+ K2 a step that the "## Kickoff steps" section of H marks "done" is not copied; one that it does not name is open.
+ K3 a step marked "dropped: <reason>" is named in the prompt as "dropped: <reason>", never left out silently.
+ K4 "dropped" with no reason is refused (exit 2): a step is never dropped silently.
+ K5 H has no "## Kickoff steps" section: every step of K is open.
+ K6 K has no "Steps:" list: the prompt says so and gives K as the task.
+ K7 the --prompt-file of handoff cannot be read: refused (exit 1), no successor.
+ K8 no successor prompt says "for the rules".
+ K9 handoff with no --prompt-file: the prompt is as before (no kickoff line).
+ S1 start --prompt-file is a usage error (exit 64) that names --first-prompt and `watchdog.py handoff`.
+ S2 start --first-prompt that names a HANDOFF file is refused (exit 2) and names `watchdog.py handoff`.
+ S3 start --first-prompt "Read <prompt file> first." still starts.
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_start import StartBase, WORK  # noqa: E402
+from test_watchdog import Base, OLD_ID, PROJECT  # noqa: E402
+
+KICKOFF = """# Kickoff: a pilot
+
+Task: the full catalog of one store.
+
+Steps:
+1. Confirm the profile.
+2. Run the check. Continue only on PASS.
+3. Read robots.txt.
+3a. Count pass: load page 1 of each department.
+   Then run `count` and record the budget.
+4. Read catalog tiles. Open product pages for NF and ingredients.
+5. Harvest.
+Report to the watchdog: products read.
+
+Cost rules: batch the calls.
+"""
+
+STATE = """# Hand-off: pilot
+
+## State
+
+- Git: clean.
+
+## Kickoff steps
+
+- 1: done
+- 2: done
+- 3: done
+- 5: dropped: the owner moved the harvest to the load session (D99)
+
+## Next steps
+
+1. The other leaves.
+"""
+
+
+class HandoffBase(Base):
+    def handoff(self, kickoff=KICKOFF, state=STATE, *extra):
+        self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z", title=f"{WORK} #aaaaaaaa", model="claude-sonnet-5-5")
+        for f in self.sessions.glob("*.json"):  # one live old session also across sub-tests
+            f.unlink()
+        self.live(OLD_ID, f"{WORK} #aaaaaaaa")
+        k, h = self.root / "kickoff.md", self.root / "HANDOFF.md"
+        if kickoff is not None:
+            k.write_text(kickoff)
+        if state is not None:
+            h.write_text(state)
+        return self.cli("handoff", "--title", WORK, "--handoff-file", str(h), "--prompt-file", str(k),
+                        "--project-dir", PROJECT, "--json", *extra), k, h
+
+    def prompt(self, *a):
+        r, k, h = self.handoff(*a)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["new"]["argv"][-1], k, h
+
+
+class TestKickoffSteps(HandoffBase):
+    def test_k1_the_kickoff_is_the_task(self):
+        p, k, h = self.prompt()
+        self.assertIn(f"The kickoff {k} is the task; {h} is the state.", p)
+        self.assertIn("Open kickoff steps", p)
+        self.assertIn("3a. Count pass: load page 1 of each department.\n   Then run `count` and record the budget.", p)
+        self.assertIn("4. Read catalog tiles. Open product pages for NF and ingredients.", p)
+
+    def test_k2_done_steps_are_not_copied_unnamed_are_open(self):
+        p, _, _ = self.prompt()
+        for done in ("1. Confirm the profile.", "2. Run the check.", "3. Read robots.txt."):
+            self.assertNotIn(done, p)
+        self.assertNotIn("Report to the watchdog: products read.", p)  # not a step: the list ends there
+
+    def test_k3_dropped_is_named_with_its_reason(self):
+        p, _, _ = self.prompt()
+        self.assertIn("dropped: 5 (Harvest.): the owner moved the harvest to the load session (D99)", p)
+        self.assertNotIn("\n5. Harvest.", p)
+
+    def test_k4_dropped_with_no_reason_is_refused(self):
+        r, _, _ = self.handoff(KICKOFF, STATE.replace("- 5: dropped: the owner moved the harvest to the load session "
+                                                      "(D99)", "- 5: dropped"))
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("5", r.stderr)
+        self.assertIn("reason", r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
+
+    def test_k5_no_section_every_step_is_open(self):
+        p, _, _ = self.prompt(KICKOFF, "# Hand-off\n\n## State\n\n- clean\n")
+        for step in ("1. Confirm the profile.", "2. Run the check. Continue only on PASS.", "3. Read robots.txt.",
+                     "3a. Count pass", "4. Read catalog tiles.", "5. Harvest."):
+            self.assertIn(step, p)
+        self.assertNotIn("Dropped by an earlier session", p)
+
+    def test_k6_no_steps_list(self):
+        p, k, _ = self.prompt("# Kickoff\n\nTask: do the load.\n", STATE)
+        self.assertIn(f"The kickoff {k} is the task", p)
+        self.assertIn("no numbered steps under \"Steps:\"", p)
+
+    def test_k7_kickoff_cannot_be_read(self):
+        r, k, _ = self.handoff(None, STATE)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn(str(k), r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
+
+    def test_k8_never_for_the_rules(self):
+        for state in (STATE, "", "## Kickoff steps\n\n- 1: done\n"):
+            with self.subTest(state=state):
+                p, _, _ = self.prompt(KICKOFF, state)
+                self.assertNotIn("for the rules", p)
+
+    def test_k9_no_prompt_file_as_before(self):
+        self.session(OLD_ID, "u1", "2026-11-24T10:00:00Z", title=f"{WORK} #aaaaaaaa", model="claude-sonnet-5-5")
+        self.live(OLD_ID, f"{WORK} #aaaaaaaa")
+        r = self.cli("handoff", "--title", WORK, "--handoff-file", "h.md", "--project-dir", PROJECT, "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        p = json.loads(r.stdout)["new"]["argv"][-1]
+        self.assertTrue(p.startswith(f"Read h.md first. You continue the work of session {OLD_ID}"), p)
+        self.assertNotIn("The kickoff", p)
+        self.assertNotIn("Open kickoff steps", p)
+
+
+class TestStartIsNotForSuccessors(StartBase):
+    def test_s1_prompt_file_is_a_usage_error(self):
+        r = self.start("--title", WORK, "--prompt-file", "docs/x.md")
+        self.assertEqual((r.returncode, r.stdout), (64, ""), r.stderr)
+        self.assertIn("--first-prompt", r.stderr)
+        self.assertIn("watchdog.py handoff", r.stderr)
+
+    def test_s2_a_handoff_file_in_the_prompt_is_refused(self):
+        for text in ("Read crawlrun/x/HANDOFF.md and continue the pilot.",
+                     "Read crawlrun/x/HANDOFF-c95afda1.md, then go on.",
+                     "Read .claude/docs/handoffs/pilot-20261221.md first.",
+                     "read handoff-load-20261210.md"):
+            with self.subTest(text=text):
+                r = self.start("--title", WORK, "--first-prompt", text)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertIn("watchdog.py handoff", r.stderr)
+
+    def test_s3_a_prompt_file_by_name_still_starts(self):
+        r = self.start("--title", WORK, "--first-prompt", "Read .claude/docs/prompts/agentfiles-prompt-x.md first.")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

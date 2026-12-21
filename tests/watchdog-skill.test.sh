@@ -124,7 +124,11 @@ start_row() { grep -qF -- "$1" <<<"$(grep -F -- '| `python3 $W start' "$skill/SK
 check "rules.md rule 8: --first-prompt"         rule8 '--first-prompt "<one line>"'
 check "rules.md rule 8: --prompt-file, long"    rule8 "for a long task"
 check "SKILL.md start row: --first-prompt"      start_row "--first-prompt"
-check "SKILL.md start row: --prompt-file"       start_row "--prompt-file"
+no_start_row() { ! start_row "$1"; }
+check "SKILL.md start row: no --prompt-file"    no_start_row "--prompt-file"
+no_rule8() { ! rule8 "$1"; }
+check "rules.md rule 8: no start --prompt-file" no_rule8 "--prompt-file <prompt>\` in its place"
+check "rules.md rule 8: successor = handoff"    rule8 "a successor of a session: \`watchdog.py handoff --prompt-file <kickoff>"
 
 check "no session id in the skill"              lacks "$skill" '(local_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
 check "no home path in the skill"               lacks "$skill" '/Users/'

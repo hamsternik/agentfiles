@@ -86,8 +86,8 @@ class TestOneMachine(StartBase):
         d = json.loads(self.start("--machine", "master").stdout)
         self.assertTrue(d["argv"][-1].startswith("Run .claude/docs/prompts/proj-watchdog.md."), d["argv"][-1])
 
-    def test_prompt_file_wins(self):
-        d = json.loads(self.start("--machine", "master", "--prompt-file", "docs/x.md").stdout)
+    def test_first_prompt_wins(self):  # start has no --prompt-file (D160): a prompt file goes in by name
+        d = json.loads(self.start("--machine", "master", "--first-prompt", "Read docs/x.md first.").stdout)
         self.assertTrue(d["argv"][-1].startswith("Read docs/x.md first."), d["argv"][-1])
 
 
@@ -182,7 +182,7 @@ class TestWorkSession(StartBase):
         self.assertTrue(p.endswith(wd.DONE_BLOCK), p)
 
     def test_the_prompt_file_and_the_done_block(self):
-        p = self.prompt("--prompt-file", "docs/x.md")
+        p = self.prompt("--first-prompt", "Read docs/x.md first.")
         self.assertTrue(p.startswith("Read docs/x.md first.\n\n"), p)
         self.assertTrue(p.endswith(wd.DONE_BLOCK), p)
 
@@ -252,7 +252,6 @@ class TestWorkDesktop(StartBase):
         r = self.desktop()
         self.assertEqual((r.returncode, r.stdout), (64, ""), r.stderr)
         self.assertIn("--first-prompt", r.stderr)
-        self.assertIn("--prompt-file", r.stderr)
 
 
 # G2 7: a work session with no prompt starts empty (never with the watchdog's project part)
