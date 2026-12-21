@@ -19,6 +19,10 @@ Use cases:
  K10 blank lines between steps, a non-indented sub-bullet, an indented list, indented numbered sub-items: no step lost.
  K11 the hand-off file cannot be read (with a kickoff): refused (exit 1); done steps never come back as open silently.
  S4 a prompt file whose name only contains "handoff" (x-handoff-y.md) still starts.
+ K12 after the first step every line belongs to the last step; only a heading outside a code fence ends the list
+     (a code fence, 3A., 1.1., "+ " bullets, a "# comment" in a fence lose no step).
+ K13 two steps with the same number (Markdown "1. 1. 1."): refused (exit 2), the state cannot match them.
+ K14 the list starts at "## Steps (in order)", "**Steps:**", "steps:"; "1)" numbering; an intro line before step 1.
 """
 import json
 import sys
@@ -153,10 +157,10 @@ class TestStepLists(HandoffBase):
         return p
 
     def test_k10_blank_lines_between_steps(self):
-        p = self.steps("## Steps\n\n1. Confirm.\n\n2. Run the check.\n\n3. Harvest.\n\nCost rules: none.\n")
+        p = self.steps("## Steps\n\n1. Confirm.\n\n2. Run the check.\n\n3. Harvest.\n\n## Rules\n\nCost rules: none.\n")
         self.assertIn("2. Run the check.", p)
         self.assertIn("3. Harvest.", p)
-        self.assertNotIn("Cost rules", p)
+        self.assertNotIn("Cost rules", p)  # a heading ends the list
 
     def test_k10_a_sub_bullet_stays_with_its_step(self):
         p = self.steps("Steps:\n1. a\n- sub of 1\n2. b\n- sub of 2\n3. c\n")
@@ -173,6 +177,34 @@ class TestStepLists(HandoffBase):
         p = self.steps("Steps:\n1. Do X:\n   1. x one\n   2. x two\n2. Do Y.\n")
         self.assertNotIn("x one", p)  # a part of step 1 (done)
         self.assertIn("2. Do Y.", p)
+
+    def test_k12_no_line_ends_the_list_but_a_heading(self):
+        for kickoff, want in (("Steps:\n1. Run:\n```\nmake test\n# a comment\n```\n2. Harvest.\n3. Report.\n",
+                               ("2. Harvest.", "3. Report.")),
+                              ("Steps:\n1. a\n3A. b\n4. c\n", ("3A. b", "4. c")),
+                              ("Steps:\n1. a\n1.1. sub\n2. c\n", ("2. c",)),
+                              ("Steps:\n1. a\n+ sub\n2. b\n", ("2. b",)),
+                              ("Steps:\n1. a\nA text line.\n2. b\n", ("2. b",))):
+            with self.subTest(kickoff=kickoff):
+                p = self.steps(kickoff)
+                for w in want:
+                    self.assertIn(w, p)
+                self.assertNotIn("none (all done or dropped)", p)
+
+    def test_k13_the_same_number_twice_is_refused(self):
+        r, _, _ = self.handoff("Steps:\n1. a\n1. b\n1. c\n", "## Kickoff steps\n\n- 1: done\n")
+        self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+        self.assertIn("1", r.stderr)
+        self.assertFalse((self.cache / f"{OLD_ID}.successor").exists())
+
+    def test_k14_list_starts(self):
+        for head in ("## Steps (in order)", "**Steps:**", "steps:", "Steps:\nDo them in order:"):
+            with self.subTest(head=head):
+                p = self.steps(f"# K\n\n{head}\n1. a\n2. b\n")
+                self.assertIn("2. b", p)
+        p = self.steps("Steps:\n1) a\n2) b\n")
+        self.assertIn("2) b", p)
+        self.assertNotIn("1) a", p)  # done
 
     def test_k11_handoff_file_cannot_be_read(self):
         r, _, h = self.handoff(KICKOFF, None)

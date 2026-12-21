@@ -59,7 +59,8 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            found by its id, whatever its title; without it, by T. An old watchdog title as T gives the successor the
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
            --prompt-file F is the kickoff: the prompt says "The kickoff F is the task; <hand-off file> is the state" and
-           copies the open steps of F (numbered lines under "Steps:") verbatim; the "## Kickoff steps" section of the
+           copies the open steps of F verbatim (numbered lines under "Steps:"; a step runs to the next step or heading;
+           a number used twice: exit 2); the "## Kickoff steps" section of the
            hand-off file marks a step "done" or "dropped: <reason>" (named in the prompt); an unnamed step is open.
            "dropped" with no reason: exit 2. F or the hand-off file cannot be read: exit 1 (D157)
   ready    --session ID
@@ -627,30 +628,38 @@ def new_form(title, project_dir):
                                           machine=machine if machine in ("master", "slave") else None))
 
 
-STEP = re.compile(r"(\s*)(\d+[a-z]?)\.\s+\S")
+STEP = re.compile(r"(\s*)(\d+[a-zA-Z]?)[.)]\s+\S")
+FENCE = re.compile(r"\s*(```|~~~)")
+
+
+def _steps_head(line):
+    """True for the line that starts the list: "Steps:", "## Steps (in order)", "**Steps:**", "steps:"."""
+    heading = line.lstrip().startswith("#")
+    core = line.strip().strip("#* \t")
+    return bool(re.match(r"(?i)steps\b", core)) and len(core) <= 60 and (heading or core.endswith(":"))
 
 
 def kickoff_steps(text):
-    """[(id, verbatim text)]: the numbered lines of the first "Steps:" list of a kickoff, each with its lines: deeper
-    indented lines and "- " / "* " bullets. The indent of the first step is the step level. Blank lines do not end the
-    list; a heading or any other line does."""
-    steps, inside, level = [], False, None
+    """[(id, verbatim text)]: the numbered steps of the first steps list of a kickoff (D157). After the first step every
+    line belongs to the last step (text, bullets, code, deeper numbered items), so no line is lost; only a Markdown
+    heading outside a code fence ends the list. The indent of the first step is the step level."""
+    steps, inside, level, fence = [], False, None, False
     for line in text.splitlines():
         if not inside:
-            inside = re.fullmatch(r"\s*(#+\s*)?Steps:?\s*", line) is not None
+            inside = _steps_head(line)
             continue
-        if not line.strip():
-            continue
+        if FENCE.match(line):
+            fence = not fence
+        elif not fence and line.lstrip().startswith("#"):
+            break
+        m = None if fence else STEP.match(line)
         indent = len(line) - len(line.lstrip())
-        m = STEP.match(line)
         if m and (level is None or indent <= level):
             level = indent if level is None else level
-            steps.append([m.group(2), line.rstrip()])
-        elif steps and (indent > level or re.match(r"\s*[-*]\s", line)):
+            steps.append([m.group(2).lower(), line.rstrip()])
+        elif steps:
             steps[-1][1] += "\n" + line.rstrip()
-        else:
-            break
-    return [tuple(x) for x in steps]
+    return [(sid, body.rstrip()) for sid, body in steps]
 
 
 def kickoff_state(text):
@@ -660,9 +669,9 @@ def kickoff_state(text):
         if line.startswith("#"):
             inside = re.fullmatch(r"#+\s*Kickoff steps\s*", line.strip(), re.I) is not None
             continue
-        m = inside and re.match(r"\s*[-*]\s*(\d+[a-z]?)\s*:\s*(done|open|dropped)\b\s*:?\s*(.*)", line, re.I)
+        m = inside and re.match(r"\s*[-*]\s*(\d+[a-zA-Z]?)\s*:\s*(done|open|dropped)\b\s*:?\s*(.*)", line, re.I)
         if m:
-            state[m.group(1)] = (m.group(2).lower(), m.group(3).strip())
+            state[m.group(1).lower()] = (m.group(2).lower(), m.group(3).strip())
     return state
 
 
@@ -681,6 +690,11 @@ def kickoff_block(kickoff, handoff_file):
     text = f" The kickoff {kickoff} is the task; {handoff_file} is the state."
     if not steps:
         return text + " The kickoff has no numbered steps under \"Steps:\": do all of it.", None
+    ids = [sid for sid, _ in steps]
+    twice = sorted({sid for sid in ids if ids.count(sid) > 1})
+    if twice:
+        return None, (f"kickoff {kickoff}: step number {', '.join(twice)} is used more than once; the hand-off state "
+                      f"cannot name each step: number the steps once each", 2)
     open_, dropped = [], []
     for sid, body in steps:
         st, why = state.get(sid, ("open", ""))
