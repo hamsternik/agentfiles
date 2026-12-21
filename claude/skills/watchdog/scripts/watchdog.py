@@ -521,7 +521,7 @@ DONE_BLOCK = (
     "(done + result, with `note --state done --result \"<line>\"`) or when blocked (`note --state blocked`). "
     "Done = the job, its tests, `make test` and `make lint` (or the repo's own checks) green, and the commit of the work. "
     "Commit without asking. Push per the project's push policy (its CLAUDE.md); with none, only on the owner's word. "
-    "Never force-push. Never `--no-verify`. "
+    "`pipelinev2 merge` is local; its `--push` needs the same word. Never force-push. Never `--no-verify`. "
     "Ask the owner only for a domain or requirement gap, a database write, a site request, a delete or a budget number."
 )
 

@@ -25,7 +25,7 @@ class NoMainCheckout(Repo):
         self.leave_main()
         other_head = git(self.root, "rev-parse", "HEAD")
         self.assertEqual(self.verify().returncode, 0)
-        r = fp(self.root, "merge", "bug")
+        r = fp(self.root, "merge", "bug", "--push")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(git(self.root, "log", "-1", "--format=%P", "main").split()), 2)     # --no-ff on main
         self.assertIn("a + b", git(self.root, "show", "main:calc.py"))
