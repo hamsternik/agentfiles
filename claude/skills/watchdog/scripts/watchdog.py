@@ -47,16 +47,24 @@ HELP = """watchdog.py — session logic of a project watchdog; the one entry poi
            the sessions of T (or of every watchdog title): id, pid, name, status, last activity, context
   restore  --title T [--effort E] [FRONT-END]
            the latest session of T and its `claude --resume` line; refused while it still runs
-  start    --model M [--machine NAME] [--title T] [--first-prompt TEXT | --prompt-file F] [--effort E]
+  start    --model M [--machine NAME] [--title T] [--first-prompt TEXT] [--effort E]
            [--owner-said-fable] [FRONT-END]
            a new watchdog: T = "watchdog (<project>:<master|slave>)", always with the machine; --machine (master or
            slave) wins over the hostname rule (a hostname with "agent" or "masterslave" is the slave); the session name is "T #<short id>"; first prompt: run
            the project part; refused while T runs. Old titles "<project> (watchdog[-<machine>])" still count.
            a work session (a title without "watchdog"): only your prompt; with none it starts empty (not desktop)
+           No --prompt-file: give --first-prompt "Read <file> first.". A prompt that names a hand-off file is refused
+           (exit 2): a successor starts with `handoff` (D160)
   handoff  --title T --handoff-file F [--session ID] [--prompt-file F] [--effort E] [--owner-said-fable] [FRONT-END]
            the successor of a live session (same model) and the old session's pid. With --session the old session is
            found by its id, whatever its title; without it, by T. An old watchdog title as T gives the successor the
            new title "watchdog (<project>:<master|slave>)". Records old id -> successor id (not with --dry-run/--json)
+           --prompt-file F is the kickoff: the prompt says "The kickoff F is the task; <hand-off file> is the state" and
+           copies the open steps of F verbatim (numbered lines under "Steps:"; a step runs to the next step or heading;
+           a number used twice, two steps lists, or a hand-off step the kickoff lacks: exit 2); the "## Kickoff steps"
+           section of the hand-off file marks a step "done" or "dropped: <reason>" (named in the prompt); an unnamed
+           step is open.
+           "dropped" with no reason: exit 2. F or the hand-off file cannot be read: exit 1 (D157)
   ready    --session ID
            mark a successor ready (only then may the old session be archived)
   archive  --session ID [--caller ID] [--verify] [--keep-worktree] [FRONT-END] [--yes]   (`retire` is its alias)
@@ -534,10 +542,7 @@ DONE_BLOCK = (
 
 
 def _first_prompt(a, session=""):
-    if getattr(a, "prompt_file", None):
-        text = f"Read {a.prompt_file} first."
-    else:
-        text = getattr(a, "first_prompt", "") or ""
+    text = getattr(a, "first_prompt", "") or ""
     if text.strip() and not is_watchdog(a.title):
         text = f"{text.strip()}\n\nYour session id: {session}.\n\n{DONE_BLOCK}"
     return text
@@ -567,14 +572,25 @@ def _is_git_root(folder):
         return False
 
 
+# A hand-off file in a start prompt: HANDOFF.md, HANDOFF-<x>.md, handoff-<x>.md, .claude/docs/handoffs/<x>.md (D160)
+HANDOFF_NAME = re.compile(r"(?i)(?:^|(?<=[\s/\"'`(<\[]))(?:handoffs/\S+|handoff(?:[-_.][^\s/]*)?)\.md")
+
+
 def cmd_start(a):
+    if a.prompt_file:  # a prompt file goes in by name; its text is not read (owner 2026-12-21, D160)
+        return _err(f"start has no --prompt-file: give --first-prompt \"Read {a.prompt_file} first.\". For the "
+                    f"successor of a session use `watchdog.py handoff --prompt-file <kickoff> --handoff-file <file>`", 64)
+    if a.first_prompt and HANDOFF_NAME.search(a.first_prompt):  # a successor without its kickoff steps (D157)
+        return _err(f"the prompt names a hand-off file ({HANDOFF_NAME.search(a.first_prompt).group(0)}): start the "
+                    f"successor with `watchdog.py handoff --title T --handoff-file <file> --prompt-file <kickoff> "
+                    f"--session <old id>`; it copies the open kickoff steps", 2)
     if not a.title and not _is_git_root(a.project_dir):  # the title comes from the folder: it must be the project
         return _err(f"{a.project_dir} is not the git root of a project: run start in the project folder, or give "
                     f"--project-dir <the repo root> (owner rule 2026-11-27)", 64)
     a.title, err = start_title(a)
     if err:
         return _err(err, 64)
-    if not (a.prompt_file or a.first_prompt) and is_watchdog(a.title):
+    if not a.first_prompt and is_watchdog(a.title):
         part = project.part_path(a.project_dir)
         if part.exists():
             a.first_prompt = f"Run {part.relative_to(a.project_dir)}."
@@ -584,7 +600,7 @@ def cmd_start(a):
     if _fable_refused(a.model, a.owner_said_fable):
         return _err("Fable only on the owner's word: add --owner-said-fable when he said so", 4)
     if a.frontend == "desktop" and not (_first_prompt(a).strip() or is_watchdog(a.title)):
-        return _err("--frontend desktop needs a prompt: give --first-prompt or --prompt-file", 64)
+        return _err("--frontend desktop needs a prompt: give --first-prompt", 64)
     session = str(uuid.uuid4())
     plan = new_plan(a.title, a.model, _first_prompt(a, session), a.effort, session=session)
     plan["project_dir"] = a.project_dir
@@ -620,6 +636,116 @@ def new_form(title, project_dir):
                                           machine=machine if machine in ("master", "slave") else None))
 
 
+STEP = re.compile(r"(\s*)(\d+[a-zA-Z]?)[.)]\s+\S")
+FENCE = re.compile(r"\s*(```|~~~)")
+
+
+def _steps_head(line):
+    """True for the line that starts the list: "Steps:", "## Steps (in order)", "**Steps:**", "steps:", "## Fix steps"."""
+    heading = line.lstrip().startswith("#")
+    core = line.strip().strip("#* \t")
+    return bool(re.search(r"(?i)\bsteps\b", core)) and len(core) <= 60 and (heading or core.endswith(":"))
+
+
+HEADING = re.compile(r" {0,3}#{1,6}(\s|$)")  # a CommonMark ATX heading
+
+
+def kickoff_steps(text):
+    """[(id, verbatim text)]: the numbered steps of the steps list of a kickoff (D157). After the first step every
+    line belongs to the last step (text, bullets, code, deeper numbered items), so no line is lost; only a heading
+    outside a code fence ends the list. The indent of the first step is the step level (a tab is 4 spaces).
+    ValueError: a second steps list (the hand-off state could not tell their steps apart)."""
+    steps, state, level, fence = [], "before", None, False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fence = not fence
+            if state == "in" and steps:
+                steps[-1][1] += "\n" + line.rstrip()
+            continue
+        if fence:
+            if state == "in" and steps:
+                steps[-1][1] += "\n" + line.rstrip()
+            continue
+        if state != "in":
+            if _steps_head(line):
+                if state == "after":
+                    raise ValueError(f"a second steps list ({line.strip()!r})")
+                state = "in"
+            continue
+        if HEADING.match(line):
+            if steps and _steps_head(line):
+                raise ValueError(f"a second steps list ({line.strip()!r})")
+            state = "after" if steps else ("in" if _steps_head(line) else "before")
+            continue
+        m = STEP.match(line)
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+        if m and (level is None or indent <= level):
+            level = indent if level is None else level
+            steps.append([m.group(2).lower(), line.rstrip()])
+        elif steps:
+            steps[-1][1] += "\n" + line.rstrip()
+    return [(sid, body.rstrip()) for sid, body in steps]
+
+
+def kickoff_state(text):
+    """{id: (state, reason)} from the "## Kickoff steps" section of a hand-off file: "- 4: done", "- 4: dropped: why"."""
+    state, inside = {}, False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            inside = re.fullmatch(r"#+\s*Kickoff steps\s*", line.strip(), re.I) is not None
+            continue
+        m = inside and re.match(r"\s*[-*]\s*(\d+[a-zA-Z]?)\s*:\s*(done|open|dropped)\b\s*:?\s*(.*)", line, re.I)
+        if m:
+            state[m.group(1).lower()] = (m.group(2).lower(), m.group(3).strip())
+    return state
+
+
+def kickoff_block(kickoff, handoff_file):
+    """(text, error): the kickoff part of a successor prompt (D157). Never "for the rules"; a step that the prompt
+    does not carry is named "dropped: <reason>"."""
+    try:
+        steps = kickoff_steps(Path(kickoff).read_text())
+    except ValueError as e:
+        return None, (f"kickoff {kickoff}: {e}; the hand-off state cannot name each step: keep one steps list", 2)
+    except OSError as e:
+        return None, (f"cannot read the kickoff {kickoff} ({e.strerror}): no successor; give the kickoff of the "
+                      f"session as --prompt-file", 1)
+    try:
+        state = kickoff_state(Path(handoff_file).read_text())
+    except OSError as e:  # no state would bring done steps back as open
+        return None, (f"cannot read the hand-off file {handoff_file} ({e.strerror}): no successor; write it first", 1)
+    text = f" The kickoff {kickoff} is the task; {handoff_file} is the state."
+    ids = [sid for sid, _ in steps]
+    unknown = sorted(set(state) - set(ids))
+    if unknown:  # a step the parser did not find, or joined to another one: never lose it silently
+        return None, (f"{handoff_file} names kickoff step {', '.join(unknown)}, but the kickoff {kickoff} has "
+                      f"{'only ' + ', '.join(ids) if ids else 'no steps list'}: fix the hand-off file or the kickoff", 2)
+    if not steps:
+        return text + " The kickoff has no numbered steps under \"Steps:\": do all of it.", None
+    twice = sorted({sid for sid in ids if ids.count(sid) > 1})
+    if twice:
+        return None, (f"kickoff {kickoff}: step number {', '.join(twice)} is used more than once; the hand-off state "
+                      f"cannot name each step: number the steps once each", 2)
+    open_, dropped = [], []
+    for sid, body in steps:
+        st, why = state.get(sid, ("open", ""))
+        if st == "dropped" and not why:
+            return None, (f"kickoff step {sid} is \"dropped\" with no reason in {handoff_file}: write "
+                          f"\"- {sid}: dropped: <reason>\", or mark it open", 2)
+        if st == "dropped":
+            dropped.append(f"dropped: {sid} ({body.split(None, 1)[1].splitlines()[0][:60]}): {why}")
+        elif st != "done":
+            open_.append(body)
+    text += (" Open kickoff steps (verbatim; do each one, or name it in your hand-off as dropped: <reason>):\n" +
+             "\n".join(open_) + "\n") if open_ else " Open kickoff steps: none (all done or dropped)."
+    done = [sid for sid, _ in steps if state.get(sid, ("open",))[0] == "done"]
+    if done:
+        text += " Done (by the hand-off file): " + ", ".join(done) + "."
+    if dropped:
+        text += " Dropped by an earlier session: " + "; ".join(dropped) + "."
+    return text, None
+
+
 def cmd_handoff(a):
     if a.session:  # the session that hands off (the skill passes its own id): its title does not matter
         live = [d for d in live_entries() if d.get("sessionId") == a.session]
@@ -640,9 +766,14 @@ def cmd_handoff(a):
     a.title, err = new_form(a.title, a.project_dir)
     if err:
         return _err(err, 64)
+    kick = ""
+    if a.prompt_file:
+        kick, err = kickoff_block(a.prompt_file, a.handoff_file)
+        if err:
+            return _err(*err)
     session = str(uuid.uuid4())
-    prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") +
-              f". You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
+    prompt = (f"Read {a.handoff_file} first" + (f", then {a.prompt_file}" if a.prompt_file else "") + "." + kick +
+              f" You continue the work of session {old.get('sessionId')} ({old.get('name')}).")
     plan = new_plan(a.title, model, prompt, a.effort, session, successor=True)
     plan["argv"][-1] += (f" Then archive the old session: python3 {SKILL_SCRIPTS / 'watchdog.py'} archive --session "
                          f"{old.get('sessionId')} --caller {session} --frontend {a.frontend} (dry run first, then "
@@ -1078,9 +1209,8 @@ def main(argv=None):
     p.add_argument("--title", help="default: watchdog (<project>:<master|slave>)")
     p.add_argument("--machine", help="master or slave; default: the hostname rule (project.machine)")
     p.add_argument("--model", required=True)
-    g = p.add_mutually_exclusive_group()
-    g.add_argument("--first-prompt")
-    g.add_argument("--prompt-file")
+    p.add_argument("--first-prompt")
+    p.add_argument("--prompt-file", help=argparse.SUPPRESS)  # refused with a hint (D160)
     p.add_argument("--effort")
     p.add_argument("--owner-said-fable", action="store_true")
     _frontend(p)
@@ -1088,7 +1218,7 @@ def main(argv=None):
     p.add_argument("--title", required=True)
     p.add_argument("--handoff-file", required=True)
     p.add_argument("--session", help="the session that hands off (needed when 2 sessions of T run)")
-    p.add_argument("--prompt-file")
+    p.add_argument("--prompt-file", help="the kickoff of the session: its open steps go into the prompt (D157)")
     p.add_argument("--effort")
     p.add_argument("--owner-said-fable", action="store_true")
     _frontend(p)

@@ -10,6 +10,12 @@ Read first: <the session's prompt file, or "none">, then this file. Keep this fi
 - Files being written: <path> (by whom).
 - Crons / wake-ups: <none, or what and when (UTC)>. The old session deleted its own.
 
+## Kickoff steps
+
+<!-- One line per numbered step of the kickoff (its "Steps:" list): "- <n>: done", or "- <n>: dropped: <reason>".
+     A step not listed here is open: `watchdog.py handoff --prompt-file <kickoff>` copies it into the successor prompt. -->
+- <n>: done
+
 ## Open items
 
 1. <What> — owner <who>, waits on <whom/what>, default <if any>.
