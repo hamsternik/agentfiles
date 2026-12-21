@@ -112,7 +112,7 @@ def from_chat(recs):
     return out
 
 
-def queue_health(sources, today, window_days):
+def queue_status(sources, today, window_days):
     """sources: [(project, machine, rows)]. Per project: decided and default (status date in the window),
     open (any age), and the machines whose rows add something new. A row that is identical on two
     machines (a shared queue) counts once; rows of two local queues add up (their ids may repeat)."""
@@ -177,7 +177,7 @@ def build(decisions, today, window_days, rule_lines, queue_sources=None):
                 watch.append(item)
     return {"window_days": window_days, "today": today.isoformat(), "proposals": proposals, "watch": watch,
             "decisions_seen": len(decisions),
-            "queue_health": queue_health(queue_sources or [], today, window_days)}
+            "queue_status": queue_status(queue_sources or [], today, window_days)}
 
 
 def find_projects(roots):

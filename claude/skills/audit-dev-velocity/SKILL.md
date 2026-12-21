@@ -158,7 +158,7 @@ The owner repeats the same choices. This step finds them. It applies nothing; th
    (test, lint/CI, rule text, memory; the inverse pyramid) and the file where it would go. Then a list
    "Watch". The `.html` gets a short block: the count and at most 3 rules.
 
-The JSON also has `queue_health`: per project, the decisions you answered, the defaults taken (a question
+The JSON also has `queue_status`: per project, the decisions you answered, the defaults taken (a question
 waited 2 h) and the rows still open, counted over both machines. A shared queue (`queue.md`) counts once (the
 newest copy); local queues (`queue.local.md`) add up per machine. The report shows it as three rows of the
 "Where the time went" table.
