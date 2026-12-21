@@ -15,8 +15,8 @@ Reference: agentfiles `tools/pipelinev2/README.md`. The CLI enforces the order; 
 | 2. fix | builder | echo the test use cases, write tests that fail, fix, commit in the worktree |
 | 3. record | builder | `pipelinev2 repro <slug> --file <new test> ... -- <cmd>` (must FAIL on main); `pipelinev2 suite <slug> -- <cmd>` per suite |
 | 4. verify | an independent sub-agent | `pipelinev2 verify <slug> --verifier <its own label> --scenario "<its own words>"` |
-| 5. finish | builder | `pipelinev2 merge <slug> [--message M]` → `--no-ff` merge, push, worktree removed. In a PR project: the same command opens a pull request (see "Finish mode") |
-| 6. report | builder | one line: the slug, the verdict, the merge commit (or the PR link) |
+| 5. finish | builder | `pipelinev2 merge <slug> [--message M]` → local `--no-ff` merge, worktree removed, main NOT pushed. Add `--push` only after the owner's push word in your window. In a PR project: the same command opens a pull request (see "Finish mode") |
+| 6. report | builder | one line: the slug, the verdict, the merge commit and "pushed" or "not pushed" (or the PR link) |
 
 ## The verifier (step 4)
 
@@ -30,11 +30,14 @@ A run longer than one shell call (about 10 min): the verifier starts `verify` in
 
 Push policy is per project, in its CLAUDE.md. The project states the mode for the tool in `.agent/project.yaml`:
 
-    pipelinev2_finish: pr        # pull request for every change; no line or `merge`: merge into main and push
+    pipelinev2_finish: pr        # pull request for every change; no line or `merge`: merge into the local main
+
+`merge` never pushes by itself. Its output says that main is not pushed and names the push command. The owner's word to
+merge is not his word to push. A push of main also publishes the unpushed commits of other sessions: tell him the count.
 
 With `pr`, `merge` (or `pipelinev2 pr <slug> [--message M]`) runs the same checks, pushes `fix/<slug>`, runs
-`gh pr create --base main` with the verdict line in the body, and never touches main. The worktree is removed only after
-the PR exists. A `gh` or push failure exits 1 and keeps the worktree. Report the PR link.
+`gh pr create --base main` with the verdict line in the body, and never touches main. That branch push is part of the mode;
+`--push` changes nothing there. The worktree is removed only after the PR exists. A `gh` or push failure exits 1 and keeps the worktree. Report the PR link.
 
 ## Rules
 

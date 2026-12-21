@@ -3,7 +3,11 @@
 git_state(cwd) reads the checkout of a session; refusals(state) says why it must not be archived; plan(state) says what
 goes with it (a linked worktree and its merged branch); apply(plan) removes them with plain `git worktree remove` and
 `git branch -d` (-D for a branch checked as squash merged): never --force. With a trash target (--remove-worktree) the
-folder is moved to the Trash instead (users() says who still uses it; never rm). Standard library only."""
+folder is moved to the Trash instead (users() says who still uses it; never rm). Standard library only.
+
+The decision queue file belongs to the watchdog, not to the session: in the shared (main) checkout, changes and
+unpushed commits of only that file do not refuse. A linked worktree stays strict: its removal would lose them."""
+import importlib.util
 import os
 import subprocess
 from pathlib import Path
@@ -11,6 +15,18 @@ from pathlib import Path
 DEFAULT = "origin/main"
 KEEP = ("main", "master", "HEAD")  # a branch that stays
 TREE_SCAN = 2000  # how many commits of `default` are compared with the tree of the branch tip (a squash merge)
+DQUEUE_CONFIG = Path(__file__).resolve().parents[4] / "tools/dqueue/skills/dqueue/scripts/dqueue/config.py"
+
+
+def queue_files(config=DQUEUE_CONFIG):
+    """The queue files of a project, relative to its top folder. The dqueue tool owns the names (its config.py); no
+    such file: none, so the checks are strict."""
+    if not Path(config).is_file():
+        return ()
+    spec = importlib.util.spec_from_file_location("dqueue_config", config)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return tuple(f"{module.DIR}/{name}" for name in (module.SHARED, module.LOCAL))
 
 
 def _git(cwd, *args):
@@ -33,9 +49,29 @@ def merged_by(cwd, default):
     return None
 
 
+def dirty_beyond(cwd, files):
+    """True when a path other than files (relative to the top folder) has an uncommitted change."""
+    code, status = _git(cwd, "status", "--porcelain=v1", "--untracked-files=all", "--", ":(top)",
+                        *(f":(top,exclude,literal){f}" for f in files))
+    return bool(code or status)
+
+
+def unpushed_beyond(cwd, default, files):
+    """True when a commit of HEAD that `default` does not have touches a path other than files. Two looks: each commit
+    (-c: a merge shows only what differs from all its parents), and the sum since the merge base (a merge that drops
+    or changes work of `default`)."""
+    for args in (("log", "-c", "--no-renames", "--name-only", "--format=", "-z", f"{default}..HEAD"),
+                 ("diff", "--no-renames", "--name-only", "-z", f"{default}...HEAD")):
+        code, names = _git(cwd, *args)
+        if code or {n.strip("\n") for n in names.split("\0")} - {"", *files}:
+            return True
+    return False
+
+
 def git_state(cwd, default=DEFAULT):
     """The checkout of cwd: top folder, branch, dirty, merged (the work is on `default`; how: merged_by), linked (a worktree, not the main
-    checkout), main (the main checkout). None when cwd is no git checkout."""
+    checkout), main (the main checkout), queue_only_dirty and queue_only_unpushed (only the queue file is dirty / not on
+    `default`; never in a linked worktree). None when cwd is no git checkout."""
     if not cwd or not Path(cwd).is_dir():
         return None
     code, top = _git(cwd, "rev-parse", "--show-toplevel")
@@ -56,10 +92,14 @@ def git_state(cwd, default=DEFAULT):
     listing = _git(cwd, "worktree", "list", "--porcelain")[1].split("\n\n")
     locked = any(Path(x.split("\n", 1)[0][len("worktree "):]).resolve() == Path(top).resolve() and "\nlocked" in x
                  for x in listing if x.startswith("worktree "))  # the exact path: wt is not wt2
+    linked = Path(gitdir).resolve() != Path(common).resolve()
+    queue = () if linked else queue_files()  # a linked worktree is removed: strict
     return {"top": str(Path(top).resolve()), "branch": branch, "head": head, "locked": locked, "dirty": bool(status), "ignored": ignored, "tracked": tracked, "untracked": untracked, "default": default,
             "has_default": has_default,
             "merged": how is not None, "merged_by": how,
-            "linked": Path(gitdir).resolve() != Path(common).resolve(), "main": str(Path(common).resolve().parent)}
+            "queue_only_dirty": bool(queue and status) and not dirty_beyond(cwd, queue),
+            "queue_only_unpushed": bool(queue and has_default and how is None) and not unpushed_beyond(cwd, default, queue),
+            "linked": linked, "main": str(Path(common).resolve().parent)}
 
 
 def refusals(state):
@@ -67,14 +107,14 @@ def refusals(state):
     if state is None:
         return []  # no checkout: nothing to keep or remove
     out = []
-    if state["dirty"]:
+    if state["dirty"] and not state["queue_only_dirty"]:
         out.append(f"{state['top']} has uncommitted changes")
     if state["linked"] and state["ignored"]:  # `git worktree remove` deletes them without a word
         shown = ", ".join(state["ignored"][:5]) + (" …" if len(state["ignored"]) > 5 else "")
         out.append(f"{state['top']} holds ignored files that removal would delete: {shown}")
     if not state["has_default"]:
         out.append(f"{state['default']} is not known in {state['top']}: cannot tell whether the work is merged")
-    elif not state["merged"]:
+    elif not state["merged"] and not state["queue_only_unpushed"]:
         out.append(f"branch {state['branch']} is not merged into {state['default']} ({state['top']})")
     return out
 

@@ -126,6 +126,21 @@ class PrMode(Repo):
                 self.assertEqual(len(git(self.root, "log", "-1", "--format=%P", "main").split()), 2)
                 self.assertEqual(self.gh_calls(), [])
 
+    def test_52_merge_in_a_pr_project_never_pushes_main(self):
+        for flags in ((), ("--push",)):
+            with self.subTest(flags=flags):
+                self.tearDown()
+                self.setUp()
+                self.set_mode("pr")
+                self.verified()
+                main_before = git(self.root, "rev-parse", "main")
+                r = self.run_tool("merge", "bug", *flags)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(git(self.root, "rev-parse", "main"), main_before)
+                self.assertIn(f"{main_before}\trefs/heads/main", self.origin_heads())
+                self.assertIn("refs/heads/fix/bug", self.origin_heads())
+                self.assertEqual(len(self.gh_calls()), 1)
+
     def test_41_missing_gh_exits_1_and_keeps_the_worktree(self):
         self.verified()
         nogh = self.tmp / "nogh"

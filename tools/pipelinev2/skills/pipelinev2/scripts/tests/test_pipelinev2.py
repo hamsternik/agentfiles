@@ -145,16 +145,13 @@ class Verify(Repo):
 
 
 class Merge(Repo):
-    def test_10_pass_merges_pushes_and_cleans_up(self):
+    def test_10_pass_merges_and_cleans_up(self):
         self.start_with_fix()
         self.assertEqual(self.verify().returncode, 0)
         r = fp(self.root, "merge", "bug")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(git(self.root, "log", "-1", "--format=%P", "main").split()), 2)   # --no-ff
         self.assertIn("a + b", (self.root / "calc.py").read_text())
-        self.assertEqual(git(self.root, "rev-parse", "main"), git(self.root, "rev-parse", "origin/main"))
-        git(self.root, "fetch", "-q")
-        self.assertEqual(git(self.root, "rev-parse", "main"), git(self.root, "rev-parse", "origin/main"))
         self.assertFalse(self.wt.exists())
         self.assertEqual(git(self.root, "branch", "--list", "fix/bug"), "")
 
