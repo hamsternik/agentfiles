@@ -72,6 +72,53 @@ class InstallKindTest(unittest.TestCase):
         self.assertFalse([d for d in got if d["kind"] == "install-tool"])
 
 
+class QueueStatusTest(unittest.TestCase):
+    def rows(self):
+        return [row("D01", "Push?", "decided 2026-12-15: yes"),
+                row("D02", "Merge?", "default taken 2026-12-16 10:00 UTC: wait"),
+                row("D03", "Open one", "open"),
+                row("D04", "Old", "decided 2026-11-01: yes"),
+                row("D05", "Dropped", "dropped")]
+
+    def test_counts_per_project_in_the_window(self):
+        got = dp.queue_status([("proj", "master", self.rows())], TODAY, 7)
+        self.assertEqual(got["proj"]["decided"], 1)   # D04 is older than the window
+        self.assertEqual(got["proj"]["default"], 1)
+        self.assertEqual(got["proj"]["open"], 1)      # open counts at any age
+        self.assertEqual(got["proj"]["machines"], ["master"])
+
+    def test_two_machines_add_up_with_their_own_ids(self):
+        master = [row("D01", "Push?", "decided 2026-12-15: yes")]
+        slave = [row("D01", "Merge?", "decided 2026-12-16: yes"), row("D02", "x", "open")]
+        got = dp.queue_status([("proj", "master", master), ("proj", "slave", slave)], TODAY, 7)
+        self.assertEqual((got["proj"]["decided"], got["proj"]["open"]), (2, 1))
+        self.assertEqual(got["proj"]["machines"], ["master", "slave"])
+
+    def test_projects_stay_apart(self):
+        got = dp.queue_status([("a", "master", self.rows()), ("b", "master", [])], TODAY, 7)
+        self.assertEqual(got["b"], {"decided": 0, "default": 0, "open": 0, "machines": ["master"]})
+
+    def test_same_rows_on_both_machines_count_once(self):
+        r = self.rows()
+        got = dp.queue_status([("proj", "master", r), ("proj", "slave", list(r))], TODAY, 7)
+        self.assertEqual((got["proj"]["decided"], got["proj"]["default"], got["proj"]["open"]), (1, 1, 1))
+        self.assertEqual(got["proj"]["machines"], ["master"])
+
+    def test_build_carries_queue_status(self):
+        r = dp.build([], TODAY, 7, [], queue_sources=[("proj", "master", self.rows())])
+        self.assertEqual(r["queue_status"]["proj"]["open"], 1)
+
+
+class FindProjectsTest(unittest.TestCase):
+    def test_two_levels_and_skips(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as t:
+            for d in ["a/.dqueue", "grp/b/.dqueue", ".deprecated/old/.dqueue", "a/.worktrees/w/.dqueue", "c/.dqueue"]:
+                os.makedirs(os.path.join(t, d))
+            got = [os.path.relpath(x, t) for x in dp.find_projects([t])]
+            self.assertEqual(got, ["a", "c", "grp/b"])
+
+
 class AnswerTest(unittest.TestCase):
     def test_classes(self):
         self.assertEqual(dp.answer_class("decided 2026-12-15: yes, merge and push"), "yes")
